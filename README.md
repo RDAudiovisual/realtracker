@@ -24,8 +24,8 @@ próprio Mac.
 ```bash
 npm install
 npm run fonts        # baixa Geist/Archivo para fonts/ (binários fora do repo)
-npx tauri icon assets/icon.svg   # gera src-tauri/icons/
-cp src-tauri/icons/128x128@2x.png icon-poster.png
+# Ícones: conjunto oficial (ampulheta) já versionado em src-tauri/icons/ e
+# icon-poster.png. NÃO gerar a partir de SVG simplificado (regressão 0.2.0/0.2.1).
 npm run tauri dev
 ```
 

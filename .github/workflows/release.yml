@@ -32,11 +32,8 @@ jobs:
       - name: Dependências
         run: npm ci || npm install
 
-      - name: Fontes e ícones (binários gerados, fora do repositório)
-        run: |
-          node scripts/fetch-fonts.mjs
-          npx tauri icon assets/icon.svg
-          cp src-tauri/icons/128x128@2x.png icon-poster.png
+      - name: Fontes (binários gerados, fora do repositório)
+        run: node scripts/fetch-fonts.mjs
 
       - name: Build e release assinado
         uses: tauri-apps/tauri-action@v0
