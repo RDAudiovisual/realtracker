@@ -1,0 +1,22 @@
+{
+  "name": "realtracker",
+  "version": "0.2.0",
+  "description": "Controle de tempo e precifica\u00e7\u00e3o para editores de v\u00eddeo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri",
+    "fonts": "node scripts/fetch-fonts.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@tauri-apps/plugin-process": "^2",
+    "@tauri-apps/plugin-sql": "2.6.0",
+    "@tauri-apps/plugin-updater": "^2"
+  }
+}

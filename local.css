@@ -1,0 +1,131 @@
+/* Controles do timer local; o restante do dashboard mantém o CSS original. */
+.live{gap:9px;padding-left:12px;max-width:100%;}
+.rt-select{height:32px;width:145px;padding:0 9px;font-size:12px;border-radius:999px;}
+.rt-stage{width:138px;}
+.rt-phase{font-size:12px;color:var(--primary);font-weight:500;white-space:nowrap;}
+.rt-phase.is-break{color:var(--warn);}
+#rt-clock{min-width:42px;}
+#rt-new{width:30px;padding:0;justify-content:center;}
+@media(max-width:1180px){.topbar{height:auto;min-height:64px;flex-wrap:wrap;padding:10px 18px;gap:8px}.topbar>.spacer{display:none}.live{flex-wrap:wrap;height:auto;min-height:42px;padding:6px 10px;}}
+
+/* Identidade visual RealTracker */
+.side-brand {
+  display: inline-block;
+  padding: 2px 0;
+  color: #f4f4f5;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+  line-height: 1.4;
+}
+
+/* Formulário de custos operacionais */
+.rt-cost-form{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(170px,1fr) 140px 120px auto;gap:12px;align-items:end;padding:4px 0 20px;border-bottom:1px solid var(--border-soft);margin-bottom:8px}
+.rt-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.rt-field>span:first-child{font-size:12px;color:var(--muted-foreground);font-weight:500}
+.rt-field .input,.rt-field .select{width:100%;box-sizing:border-box}
+.rt-field .money{display:block;width:100%}
+.rt-cost-add{height:40px;padding:0 18px;white-space:nowrap}
+@media(max-width:980px){.rt-cost-form{grid-template-columns:1fr 1fr}.rt-cost-add{grid-column:1/-1;justify-content:center}}
+@media(max-width:560px){.rt-cost-form{grid-template-columns:1fr}}
+
+.rt-charged{display:inline-block;width:130px}.rt-charged .input{width:100%;box-sizing:border-box}
+
+/* Tema claro */
+body.light{color-scheme:light}
+body.light{
+  --background:#F2F2F2;--card:#FFFFFF;--popover:#FFFFFF;--muted:#E9E9EC;--accent:#E2E2E8;
+  --foreground:#0A0A12;--muted-foreground:#55555F;--subtle:#8A8A94;
+  --border:rgba(10,10,18,.12);--border-soft:rgba(10,10,18,.08);--input:rgba(10,10,18,.18);
+  --fill:rgba(10,10,18,.04);--fill-hover:rgba(10,10,18,.07);
+  --mint:#FFFFFF;--mint-strong:#E9E9EC;--chart-bar:#0A2463;
+}
+body.light .topbar{background:rgba(242,242,242,.88)}
+body.light .side-nav a.is-on{background:rgba(10,10,18,.06)}
+
+.side-logo{display:flex;align-items:center;gap:10px}
+.rt-logo-video{width:44px;height:44px;border-radius:11px;object-fit:cover;object-position:center;flex:none}
+
+/* Formulários Orçamento/Serviços/Planos: rótulo em cima, campo largo */
+.rt-form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 16px;padding:4px 0 18px}
+.rt-span2{grid-column:span 2}
+.rt-hint{font-size:12px;color:var(--muted-foreground)}
+.rt-checks{display:flex;gap:18px;flex-wrap:wrap;align-items:center;min-height:40px}
+.rt-plan-qty{grid-template-columns:repeat(3,minmax(0,1fr));padding-bottom:6px}
+.rt-table-wrap{overflow-x:auto}
+
+/* Aba Serviços: tabela limpa, campos fantasma (borda só no hover/foco).
+   Valor do serviço = horas × base; não existe preço comercial. */
+.rt-svc-intro{margin:-6px 0 14px;max-width:720px;line-height:1.55}
+.rt-svc-intro strong{color:var(--foreground);font-weight:600}
+.rt-svc-table{table-layout:fixed;min-width:840px}
+.rt-svc-table .rt-col-sel{width:38px}
+.rt-svc-table .rt-col-cat{width:132px}
+.rt-svc-table .rt-col-hours{width:104px}
+.rt-svc-table .rt-col-base{width:116px}
+.rt-svc-table .rt-col-value{width:136px}
+.rt-svc-table .rt-col-actions{width:96px}
+.rt-svc-table thead th{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--subtle);padding:2px 12px 12px 20px;border-bottom:1px solid var(--border)}
+.rt-svc-table thead th.num{padding-left:12px}
+.rt-svc-table tbody td{padding:10px 12px;vertical-align:top}
+.rt-svc-table tbody tr{transition:background .12s}
+.rt-svc-table tbody tr:hover td{background:var(--fill)}
+.rt-svc-in{width:100%;box-sizing:border-box;background:transparent;border:1px solid transparent;border-radius:8px;color:var(--foreground);font-family:inherit;padding:5px 8px;margin:0;transition:border-color .12s,background .12s}
+.rt-svc-in:hover{border-color:var(--border-soft);background:var(--fill)}
+.rt-svc-in:focus{outline:none;border-color:var(--primary);background:var(--fill);box-shadow:0 0 0 3px rgba(251,54,64,.22)}
+.rt-svc-area{display:block;resize:none;overflow:hidden;line-height:1.4;field-sizing:content}
+.rt-svc-cat{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-foreground)}
+.rt-svc-main{min-width:0}
+.rt-svc-name{font-size:14px;font-weight:600;letter-spacing:-.01em}
+.rt-svc-scope{margin-top:3px;font-size:12.5px;color:var(--muted-foreground)}
+.rt-svc-scope::placeholder{color:var(--subtle);font-style:italic}
+.rt-svc-numwrap{display:inline-flex;align-items:baseline;gap:3px;justify-content:flex-end}
+.rt-svc-num{width:58px;text-align:right;font-size:13.5px;font-variant-numeric:tabular-nums}
+.rt-svc-prefix,.rt-svc-suffix{font-size:12px;color:var(--subtle);font-variant-numeric:tabular-nums}
+.rt-svc-value{font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--foreground);padding-top:15px !important}
+.rt-svc-actions{padding-top:12px !important}
+.rt-svc-actions .btn{opacity:.55}
+.rt-svc-table tbody tr:hover .rt-svc-actions .btn,.rt-svc-actions .btn:focus-visible{opacity:1}
+.rt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.rt-svc-preview{display:flex;align-items:center;height:40px;padding:0 12px;border:1px dashed var(--border);border-radius:var(--r-control);color:var(--muted-foreground);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;box-sizing:border-box}
+@media(max-width:980px){.rt-form-grid{grid-template-columns:1fr 1fr}.rt-plan-qty{grid-template-columns:1fr 1fr 1fr}}
+@media(max-width:560px){.rt-form-grid,.rt-plan-qty{grid-template-columns:1fr}.rt-span2{grid-column:auto}}
+
+/* Modo seleção (excluir vários) */
+.rt-selbar{display:flex;gap:10px;align-items:center;padding:4px 0 14px}
+.rt-selcell{width:36px;text-align:center}
+.rt-selcell input[type="checkbox"]{width:17px;height:17px;accent-color:#FB3640;cursor:pointer}
+
+/* Diagramação: .opt com campo direto não pode espremer o rótulo.
+   .input tem width:100%; o .opt só limitava .money/.select a 160px. */
+.opt{flex-wrap:wrap}
+.opt .opt-text{min-width:min(220px,100%)}
+.opt>.input,.opt>.select{width:160px;flex:none}
+.opt>.input-sm{width:120px}
+.opt>.big-money,.opt>.switch,.opt>.pill{flex:none}
+/* Unidade ao lado do campo (min/h em Configurações), não sobreposta */
+.opt .money.rt-unit{display:flex;align-items:center;gap:8px}
+.opt .money.rt-unit .input{flex:1;min-width:0;padding-left:12px}
+.opt .money.rt-unit>span{position:static;transform:none;flex:none}
+/* Formulário de equipamentos: mesma grade limpa dos custos */
+.rt-equip-form{display:grid;grid-template-columns:minmax(200px,1.6fr) 170px 150px auto;gap:12px;align-items:end;padding:16px 0 4px;border-top:1px solid var(--border-soft);margin-top:14px}
+@media(max-width:980px){.rt-equip-form{grid-template-columns:1fr 1fr}.rt-equip-form .rt-cost-add{grid-column:1/-1;justify-content:center}}
+@media(max-width:560px){.rt-equip-form{grid-template-columns:1fr}}
+
+/* Indicadores do topo de Custos/Equipamentos (desenho do Ruan):
+   pílulas/cards lado a lado, só leitura, no visual do app. */
+.rt-stats{display:grid;gap:14px;margin:0 0 18px}
+.rt-stats-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rt-stats-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rt-stat{background:var(--card);border:1px solid var(--border-soft);border-radius:999px;padding:16px 26px;text-align:center;min-width:0}
+.rt-stat-label{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted-foreground);white-space:nowrap}
+.rt-stat-value{font-size:26px;font-weight:700;letter-spacing:-.02em;color:var(--primary);font-variant-numeric:tabular-nums;line-height:1.25;white-space:nowrap}
+.rt-stat-sub{font-size:12px;color:var(--muted-foreground);line-height:1.45}
+@media(max-width:1180px){.rt-stats-4{grid-template-columns:1fr 1fr}.rt-stat{border-radius:26px}}
+@media(max-width:640px){.rt-stats-4,.rt-stats-3{grid-template-columns:1fr}.rt-stat{border-radius:26px}}
+
+/* Insumos do cálculo dentro do bloco de Custos: compactos, rótulo em cima */
+.rt-cost-inputs{display:grid;grid-template-columns:repeat(3,minmax(0,220px)) 1fr;gap:12px 16px;align-items:end;padding:4px 0 18px;border-bottom:1px solid var(--border-soft);margin-bottom:8px}
+.rt-cost-inputs-note{margin:0;line-height:1.5}
+@media(max-width:980px){.rt-cost-inputs{grid-template-columns:1fr 1fr 1fr}.rt-cost-inputs-note{grid-column:1/-1}}
+@media(max-width:640px){.rt-cost-inputs{grid-template-columns:1fr}}

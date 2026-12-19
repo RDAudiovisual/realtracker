@@ -1,0 +1,1949 @@
+/* Time Tracker — página de análise.
+ * Lê os registros do painel (GET /api/time/records), calcula tudo aqui com o TTModel e grava
+ * correções e valores como novos registros (POST /api/time/records). As mesmas rotas vão existir
+ * no servidor da Brainstorm, então esta página pode ir para a plataforma sem ser refeita.
+ */
+(function () {
+  "use strict";
+
+  var M = window.TTModel;
+  var DAY = 86400000;
+  var WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  var WEEK_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  var KEY_STORE = "tt.key";
+
+  var S = {
+    key: "",
+    resolved: null,
+    records: [],
+    live: null,
+    offline: false,
+    unauthorized: false,
+    period: "month",
+    month: null, // mês escolhido no filtro e no calendário: { y, m }
+    range: null, // datas escolhidas: { from: "AAAA-MM-DD", to: "AAAA-MM-DD" }
+    sel: null,
+    armed: null,
+    lastRender: 0,
+  };
+
+  /* --- chave e API ------------------------------------------------------------- */
+
+  (function initKey() {
+    var params = new URLSearchParams(location.search);
+    var k = params.get("k");
+    if (k) {
+      S.key = k;
+      try {
+        localStorage.setItem(KEY_STORE, k);
+      } catch (e) {}
+      history.replaceState(null, "", location.pathname + location.hash);
+    } else {
+      try {
+        S.key = localStorage.getItem(KEY_STORE) || "";
+      } catch (e2) {}
+    }
+    try {
+      var p = localStorage.getItem("tt.period");
+      if (p) S.period = p;
+      var mo = JSON.parse(localStorage.getItem("tt.month") || "null");
+      if (mo && typeof mo.y === "number") S.month = mo;
+      if (S.period === "lastMonth") {
+        // nome antigo: vira "mês" apontando para o mês passado
+        var lm0 = new Date();
+        lm0.setDate(1);
+        lm0.setMonth(lm0.getMonth() - 1);
+        S.period = "month";
+        S.month = { y: lm0.getFullYear(), m: lm0.getMonth() };
+      }
+      var rg = JSON.parse(localStorage.getItem("tt.range") || "null");
+      if (rg && rg.from && rg.to) S.range = rg;
+    } catch (e3) {}
+  })();
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "X-TT-Key": S.key };
+    if (opts.body) headers["Content-Type"] = "application/json";
+    return fetch(path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      cache: "no-store",
+    }).then(function (res) {
+      if (res.status === 401) {
+        S.unauthorized = true;
+        throw new Error("chave");
+      }
+      if (!res.ok) throw new Error("erro " + res.status);
+      S.offline = false;
+      return res.json();
+    }, function (err) {
+      S.offline = true;
+      throw err;
+    });
+  }
+
+  function loadRecords() {
+    return api("/api/time/records").then(function (data) {
+      S.records = data.records || [];
+      S.resolved = M.resolve(S.records);
+    });
+  }
+
+  function loadLive() {
+    return api("/api/time/live").then(function (live) {
+      S.live = live;
+      renderLive();
+    });
+  }
+
+  // Grava e mostra que salvou. opts.noUndo: não oferece "Desfazer" no aviso (usado pelo próprio desfazer).
+  function post(records, message, opts) {
+    opts = opts || {};
+    records.forEach(function (r) {
+      r.id = r.id || M.uuid();
+      r.at = new Date().toISOString();
+    });
+    setSave("saving");
+    return api("/api/time/records", { method: "POST", body: { records: records } })
+      .then(function (res) {
+        if (!res.saved) throw new Error("nada gravado");
+        return Promise.all([loadRecords(), loadLive()]);
+      })
+      .then(function () {
+        setSave("saved");
+        render(true);
+        if (message) toast(message, false, opts.noUndo ? null : undo);
+      })
+      .catch(function () {
+        setSave("error");
+        toast("Não deu para salvar. Tente de novo.", true);
+      });
+  }
+
+  /* --- salvo / desfazer --------------------------------------------------------- */
+
+  var saveTimer = null;
+  function setSave(state) {
+    var el = document.getElementById("save-state");
+    if (!el) return;
+    clearTimeout(saveTimer);
+    var map = {
+      saving: ["Salvando…", "is-saving"],
+      saved: ["Salvo agora", "is-saved"],
+      idle: ["Tudo salvo", ""],
+      error: ["Não salvou", "is-error"],
+    };
+    var v = map[state] || map.idle;
+    el.textContent = v[0];
+    el.className = "save-state " + v[1];
+    if (state === "saved") {
+      saveTimer = setTimeout(function () {
+        setSave("idle");
+      }, 4000);
+    }
+  }
+
+  function lastChange() {
+    var h = S.resolved && S.resolved.history;
+    return h && h.length ? h[h.length - 1] : null;
+  }
+
+  // Volta a alteração mais recente (uma por vez, da mais nova para a mais antiga).
+  function undo() {
+    var last = lastChange();
+    if (!last) {
+      toast("Não há nada para desfazer.");
+      return;
+    }
+    post([M.revertOf(last)], "Desfeito: " + M.describeChange(last), { noUndo: true });
+  }
+
+  function renderUndo() {
+    var btn = document.getElementById("undo-btn");
+    if (!btn) return;
+    var last = lastChange();
+    btn.disabled = !last;
+    btn.title = last ? "Desfazer: " + M.describeChange(last) + " (Cmd+Z)" : "Nada para desfazer";
+  }
+
+  function postMeta(scope, key, field, value, message) {
+    return post([{ type: "meta", scope: scope, key: key, field: field, value: value }], message);
+  }
+
+  /* --- utilidades ------------------------------------------------------------- */
+
+  function esc(t) {
+    return String(t == null ? "" : t)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function attr(t) {
+    return esc(t).replace(/'/g, "&#39;");
+  }
+
+  var toastTimer = null;
+  // action: função do link "Desfazer" dentro do aviso (opcional).
+  function toast(text, bad, action) {
+    var el = document.getElementById("toast");
+    el.textContent = text;
+    if (action) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "toast-act";
+      b.textContent = "Desfazer";
+      b.addEventListener("click", function () {
+        el.hidden = true;
+        action();
+      });
+      el.appendChild(b);
+    }
+    el.className = "toast" + (bad ? " is-bad" : "");
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.hidden = true;
+    }, action ? 6000 : 3200);
+  }
+
+  function parseMoney(text) {
+    var s = String(text || "").replace(/[R$\s]/g, "");
+    if (!s) return null;
+    if (s.indexOf(",") !== -1) s = s.replace(/\./g, "").replace(",", ".");
+    var n = Number(s);
+    return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
+  }
+
+  function moneyValue(v) {
+    return v == null ? "" : String(v).replace(".", ",");
+  }
+
+  function hhmm(msValue) {
+    var d = new Date(msValue);
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  function parseHHMM(text, dayStart) {
+    var m = String(text || "").trim().match(/^(\d{1,2})[:h.]?(\d{2})$/);
+    if (!m) return NaN;
+    var h = Number(m[1]);
+    var min = Number(m[2]);
+    if (h > 24 || min > 59) return NaN;
+    var d = new Date(dayStart);
+    d.setHours(h, min, 0, 0);
+    return d.getTime();
+  }
+
+  var fmtLongDay = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  var fmtShortDay = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
+  var fmtMonth = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" });
+
+  function cap(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function stageDot(id) {
+    var s = M.STAGE_BY_ID[id];
+    return '<i class="sdot" style="background:' + (s ? s.color : "#7c878d") + '"></i>';
+  }
+
+  function stack(byStage, thin) {
+    var total = 0;
+    M.STAGES.forEach(function (s) {
+      total += byStage[s.id] || 0;
+    });
+    var html = '<div class="stack' + (thin ? " thin" : "") + '">';
+    if (total > 0) {
+      M.STAGES.forEach(function (s) {
+        var v = byStage[s.id] || 0;
+        if (v > 0) html += '<span title="' + attr(s.label + " · " + M.fmtHM(v)) + '" style="width:' + ((v / total) * 100).toFixed(2) + "%;background:" + s.color + '"></span>';
+      });
+    }
+    return html + "</div>";
+  }
+
+  function legend(byStage) {
+    var html = '<div class="legend">';
+    M.STAGES.forEach(function (s) {
+      var v = byStage[s.id] || 0;
+      if (v >= 30) html += '<span><i style="background:' + s.color + '"></i>' + esc(s.label) + " " + M.fmtHM(v) + "</span>";
+    });
+    return html + "</div>";
+  }
+
+  /* --- dados (registros + o que está contando agora) ----------------------------- */
+
+  function data() {
+    var res = S.resolved;
+    if (!res) return null;
+    var segments = res.segments.slice();
+    var idles = res.idles.slice();
+    var live = S.live;
+    if (live && live.openSegment) {
+      var o = JSON.parse(JSON.stringify(live.openSegment));
+      o.s0 = M.ms(o.start);
+      // Se o painel parou de responder há mais de 1 min, o trecho termina na última notícia dele.
+      o.s1 = Date.now() - live.at > 60000 ? live.at : Date.now();
+      o.live = true;
+      if (o.s1 > o.s0) segments.push(o);
+    }
+    if (live && live.idleSegment) {
+      var i = JSON.parse(JSON.stringify(live.idleSegment));
+      i.s0 = M.ms(i.start);
+      i.s1 = Date.now();
+      i.live = true;
+      if (i.s1 > i.s0) idles.push(i);
+    }
+    var projects = JSON.parse(JSON.stringify(res.projects));
+    var videos = JSON.parse(JSON.stringify(res.videos));
+    if (live && live.context) {
+      var pc = live.context.project;
+      var vc = live.context.video;
+      if (pc && pc.key && !projects[pc.key]) projects[pc.key] = { key: pc.key, name: pc.name, last: Date.now() };
+      if (vc && vc.key && !videos[vc.key]) videos[vc.key] = { key: vc.key, name: vc.name, project: pc ? pc.key : "", last: Date.now() };
+    }
+    return { segments: segments, idles: idles, meta: res.meta, projects: projects, videos: videos, state: res };
+  }
+
+  function settings() {
+    return M.settings(S.resolved || { meta: {} }, "me");
+  }
+
+  function monthlyCosts() {
+    var costs = window.TTLocal && window.TTLocal.costs ? window.TTLocal.costs() : [];
+    return costs.reduce(function(acc,c){
+      return acc + (c.period === "year" ? Number(c.value)/12 : Number(c.value));
+    }, 0);
+  }
+
+  function hoursMonth() {
+    var h = Number(settings().hoursMonth);
+    return isFinite(h) && h > 0 ? h : 160;
+  }
+
+  // Valor da hora não é digitado: sai dos custos operacionais divididos
+  // pelas horas trabalhadas no mês. Sem custos, não há valor da hora.
+  function metaSetting(field) { var v = Number(settings()[field]); return isFinite(v) && v > 0 ? v : 0; }
+  function equipmentItems() { try { return JSON.parse(settings().equipment || "[]"); } catch(e) { return []; } }
+  function depreciationTotal() {
+    var items = equipmentItems();
+    if (items.length) return items.reduce(function(acc,it){ return acc + (Number(it[1])>0 && Number(it[2])>0 ? Number(it[1])/Number(it[2]) : 0); },0);
+    return metaSetting("depreciation");
+  }
+  function monthlyTotal() { return monthlyCosts() + metaSetting("proLabore") + depreciationTotal(); }
+  function computedRate() {
+    var total = monthlyTotal();
+    if (!(total > 0)) return null;
+    return total / hoursMonth();
+  }
+  function priceLevels() {
+    var piso = computedRate(); if (piso == null) return null;
+    return { piso: piso, saudavel: piso * 1.3, ideal: piso * 1.5 };
+  }
+
+  function goalValue() {
+    var g = Number(settings().goal);
+    return isFinite(g) && g > 0 ? g : null;
+  }
+
+  function projectName(d, key) {
+    if (d.projects[key]) return d.projects[key].name;
+    var local = window.TTLocal ? window.TTLocal.projects().find(function(p){ return p.key === key; }) : null;
+    return local ? local.name : "Projeto";
+  }
+
+  function videoName(d, key) {
+    if (M.isGeneralVideo(key)) return "Geral do projeto";
+    return d.videos[key] ? d.videos[key].name : "Sequência";
+  }
+
+  /* --- topo: o que o painel está fazendo agora ---------------------------------- */
+
+  var LIVE_TEXT = {
+    running: "Contando",
+    paused: "Pausado",
+    away: "Fora do Premiere",
+    idle: "Parado",
+    noproject: "Sem projeto aberto",
+    ignored: "Sequência que não conta",
+    off: "Painel sem login",
+  };
+
+  function renderLive() {
+    // O topo do timer tem um dono só: local-app.js. Aqui só o ponto de status,
+    // para o texto não alternar entre duas fontes e piscar.
+    var live = S.live;
+    if (!live) return;
+    var running = live.status === "running";
+    document.getElementById("live-dot").className = "dot" + (running ? " is-running" : live.status === "paused" ? " is-warn" : "");
+  }
+
+  document.getElementById("live-pause").addEventListener("click", function () {
+    api("/api/time/action", { method: "POST", body: { action: "pause" } })
+      .then(function (live) {
+        S.live = live;
+        renderLive();
+      })
+      .catch(function () {
+        toast("O painel não respondeu.", true);
+      });
+  });
+
+  /* --- rotas ------------------------------------------------------------------- */
+
+  function route() {
+    var h = location.hash.replace(/^#/, "") || "/";
+    var q = {};
+    var qi = h.indexOf("?");
+    if (qi !== -1) {
+      new URLSearchParams(h.slice(qi + 1)).forEach(function (v, k) {
+        q[k] = v;
+      });
+      h = h.slice(0, qi);
+    }
+    var parts = h.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === "projetos") return { name: "projects", q: q };
+    if (parts[0] === "custos") return { name: "costs", q: q };
+    if (parts[0] === "equipamentos") return { name: "equipment", q: q };
+    if (parts[0] === "orcamento") return { name: "quote", q: q };
+    if (parts[0] === "servicos") return { name: "services", q: q };
+    if (parts[0] === "resumo") return { name: "summary", q: q };
+    if (parts[0] === "planos") return { name: "plans", q: q };
+    if (parts[0] === "projeto" && parts[1]) return { name: "project", key: parts[1], q: q };
+    if (parts[0] === "dia") return { name: "day", day: parts[1] || M.dayKey(Date.now()), q: q };
+    if (parts[0] === "opcoes") return { name: "options", q: q };
+    return { name: "overview", q: q };
+  }
+
+  function go(hash) {
+    if (location.hash === hash) render(true);
+    else location.hash = hash;
+  }
+
+  window.addEventListener("hashchange", function () {
+    S.sel = null;
+    S.armed = null;
+    render(true);
+    window.scrollTo(0, 0);
+  });
+
+  /* --- visão geral --------------------------------------------------------------- */
+
+  function currentMonth() {
+    if (!S.month) {
+      var n = new Date();
+      S.month = { y: n.getFullYear(), m: n.getMonth() };
+    }
+    return S.month;
+  }
+
+  function isThisMonth(mm) {
+    var n = new Date();
+    return mm.y === n.getFullYear() && mm.m === n.getMonth();
+  }
+
+  function shiftMonth(mm, delta) {
+    var d = new Date(mm.y, mm.m + delta, 1);
+    return { y: d.getFullYear(), m: d.getMonth() };
+  }
+
+  var fmtMonthName = new Intl.DateTimeFormat("pt-BR", { month: "long" });
+
+  // "neste mês", "no mês passado", "em outubro", "em outubro de 2025"
+  function monthLabel(mm) {
+    if (isThisMonth(mm)) return "neste mês";
+    var prev = shiftMonth({ y: new Date().getFullYear(), m: new Date().getMonth() }, -1);
+    if (mm.y === prev.y && mm.m === prev.m) return "no mês passado";
+    var name = fmtMonthName.format(new Date(mm.y, mm.m, 1));
+    return "em " + name + (mm.y !== new Date().getFullYear() ? " de " + mm.y : "");
+  }
+
+  function saveMonth() {
+    try {
+      localStorage.setItem("tt.month", JSON.stringify(S.month));
+      localStorage.setItem("tt.period", S.period);
+    } catch (e) {}
+  }
+
+  // Período escolhido: { from, to (exclusivo), days, label (para frases: "neste mês"...) }.
+  function periodRange(p, d) {
+    var now = new Date();
+    var today = M.startOfDay(now.getTime());
+    var from = null;
+    var to = null;
+    var label = "desde o início";
+    if (p === "7d") {
+      var x = new Date(today);
+      x.setDate(x.getDate() - 6);
+      from = x.getTime();
+      label = "nos últimos 7 dias";
+    } else if (p === "month") {
+      var mm = currentMonth();
+      from = new Date(mm.y, mm.m, 1).getTime();
+      to = new Date(mm.y, mm.m + 1, 1).getTime();
+      label = monthLabel(mm);
+    } else if (p === "year") {
+      from = new Date(now.getFullYear(), 0, 1).getTime();
+      label = "neste ano";
+    } else if (p === "custom" && S.range && S.range.from && S.range.to) {
+      var a = M.dayFromKey(S.range.from);
+      var b = M.dayFromKey(S.range.to);
+      if (b < a) {
+        var t = a;
+        a = b;
+        b = t;
+      }
+      from = a;
+      to = M.nextDay(b);
+      label = "de " + fmtShortDay.format(new Date(a)) + " a " + fmtShortDay.format(new Date(b));
+    }
+    var start = from != null ? from : d.segments.length ? M.startOfDay(d.segments[0].s0) : today;
+    var lastDay = to != null ? Math.min(to - 1, today) : today;
+    var days = Math.round((M.startOfDay(lastDay) - start) / DAY) + 1;
+    return { from: from, to: to, days: Math.max(1, days), label: label };
+  }
+
+  // Filtro compacto: 7 dias · ‹ mês › · Ano · Tudo · datas
+  function periodFilter() {
+    var mm = currentMonth();
+    var on = function (p) {
+      return S.period === p ? " is-on" : "";
+    };
+    var name = cap(fmtMonthName.format(new Date(mm.y, mm.m, 1))) + (mm.y !== new Date().getFullYear() ? " " + mm.y : "");
+    return (
+      '<div class="seg" role="group">' +
+      '<button type="button" data-action="period" data-value="7d" class="' + on("7d") + '">7 dias</button>' +
+      '<span class="seg-month' + on("month") + '">' +
+      '<button type="button" class="seg-arrow" data-action="month-step" data-step="-1" aria-label="Mês anterior">‹</button>' +
+      '<button type="button" data-action="period" data-value="month" class="seg-month-name">' + esc(name) + "</button>" +
+      '<button type="button" class="seg-arrow" data-action="month-step" data-step="1" aria-label="Próximo mês"' + (isThisMonth(mm) ? " disabled" : "") + ">›</button></span>" +
+      '<button type="button" data-action="period" data-value="year" class="' + on("year") + '">Ano</button>' +
+      '<button type="button" data-action="period" data-value="all" class="' + on("all") + '">Tudo</button>' +
+      '<span class="seg-range">' +
+      '<button type="button" data-action="range-toggle" class="seg-icon' + on("custom") + '" title="Escolher datas" aria-label="Escolher datas" aria-expanded="' + Boolean(S.rangeOpen) + '">' +
+      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></button>' +
+      rangePopover() +
+      "</span></div>"
+    );
+  }
+
+  // Balão flutuante com as datas: fica por cima da página (não empurra nada) e fecha ao clicar fora.
+  function rangePopover() {
+    if (!S.rangeOpen) return "";
+    var today = M.dayKey(Date.now());
+    var rg = S.range || {};
+    return (
+      '<span class="range-pop" role="dialog" aria-label="Escolher datas">' +
+      '<label>De<input type="date" class="input input-sm" data-action="range" data-field="from" value="' + attr(rg.from || "") + '" max="' + today + '"></label>' +
+      '<label>Até<input type="date" class="input input-sm" data-action="range" data-field="to" value="' + attr(rg.to || "") + '" max="' + today + '"></label>' +
+      '<button type="button" class="btn btn-sm btn-primary" data-action="range-close">Pronto</button>' +
+      "</span>"
+    );
+  }
+
+  function viewOverview() {
+    var d = data();
+    if (S.period === "custom" && !(S.range && S.range.from && S.range.to)) {
+      // Primeira vez: sugere o mês atual até hoje.
+      var n = new Date();
+      S.range = { from: M.dayKey(new Date(n.getFullYear(), n.getMonth(), 1).getTime()), to: M.dayKey(n.getTime()) };
+    }
+    var r = periodRange(S.period, d);
+    var sum = M.summarize(d.segments, { from: r.from, to: r.to });
+    var st = d.state;
+
+    var head =
+      '<div class="head"><h1>Seu tempo</h1><span class="spacer"></span>' + periodFilter() + "</div>";
+
+    var daysWorked = Object.keys(sum.byDay).filter(function (k) {
+      return sum.byDay[k] >= 60;
+    }).length;
+    var projectKeys = Object.keys(sum.byProject).filter(function (k) {
+      return sum.byProject[k].total >= 60;
+    });
+
+    var allSum = M.summarize(d.segments, {});
+
+    // Cards: só fatos objetivos. O dinheiro tem uma seção própria, explicada (moneySection).
+    var kpis =
+      '<div class="grid kpis">' +
+      kpi("Tempo total", M.fmtHM(sum.total)) +
+      kpi("Dias trabalhados", daysWorked + " <small>de " + r.days + "</small>") +
+      kpi("Média por dia", daysWorked ? M.fmtHM(sum.total / daysWorked) : "—", "nos dias em que trabalhou") +
+      kpi("Projetos", String(projectKeys.length)) +
+      "</div>";
+
+    // Esqueleto fixo: com ou sem tempo no período, os mesmos blocos no mesmo lugar (o vazio fica dentro deles).
+    var empty = sum.total < 60;
+    var emptyText = d.segments.length ? "Nenhum tempo " + r.label : "Seu tempo aparece aqui quando você trabalhar com o app aberto";
+
+    // Dias da semana
+    var maxW = 0;
+    WEEK_ORDER.forEach(function (w) {
+      maxW = Math.max(maxW, sum.byWeekday[w]);
+    });
+    var week =
+      '<div class="weekbars">' +
+      WEEK_ORDER.map(function (w) {
+        var v = sum.byWeekday[w];
+        var top = v > 0 && v === maxW;
+        return (
+          '<div class="wb' + (top ? " is-top" : "") + '"><span class="wb-val">' + (v >= 60 ? M.fmtHM(v).replace(" 00m", "h").replace("h 0", "h ") : "—") +
+          '</span><span class="wb-bar" style="height:' + (maxW ? Math.max(3, (v / maxW) * 110) : 3) + 'px"></span><span class="wb-day">' + WEEK_SHORT[w] + "</span></div>"
+        );
+      }).join("") +
+      "</div>";
+
+    var cards =
+      '<div class="grid two"><div class="card"><h2>Dias da semana em que você mais trabalha</h2>' +
+      week +
+      '</div><div class="card">' +
+      calendar(d, r) +
+      "</div></div>";
+
+    var stages =
+      '<div class="card"><h2>Onde vai o seu tempo</h2>' + stack(sum.byStage) +
+      (empty ? '<div class="legend"><span class="muted">' + esc(emptyText) + "</span></div>" : legend(sum.byStage)) + "</div>";
+
+    // Projetos
+    var rows = projectKeys
+      .sort(function (a, b) {
+        return sum.byProject[b].last - sum.byProject[a].last;
+      })
+      .map(function (pk) {
+        var bp = sum.byProject[pk];
+        // "Sua hora" usa o tempo do projeto inteiro (o valor cobrado paga o projeto todo).
+        var pm = M.projectMoney(st, pk, allSum.byProject[pk] ? allSum.byProject[pk].total : bp.total);
+        var hourCls = pm.perHour == null || !pm.goal ? "" : pm.status.within ? "is-ok" : "is-bad";
+        var status = M.getMeta(st, "project", pk, "status");
+        var isLive = S.live && S.live.status === "running" && S.live.context && S.live.context.project.key === pk;
+        return (
+          '<tr class="is-link" data-action="go" data-href="#/projeto/' + attr(encodeURIComponent(pk)) + '"><td class="name">' + esc(projectName(d, pk)) +
+          (isLive ? ' <span class="pill is-live">agora</span>' : status === "entregue" ? ' <span class="pill">Entregue</span>' : "") +
+          '</td><td class="muted">' + fmtShortDay.format(new Date(bp.last)) + '</td><td class="strip-cell">' + stack(bp.byStage, true) +
+          '</td><td class="num">' + M.fmtHM(bp.total) + '</td><td class="num muted">' + (pm.charged != null ? M.fmtMoney(pm.charged) : "—") +
+          '</td><td class="num ' + hourCls + '">' + (pm.perHour != null ? M.fmtMoney(pm.perHour) + "/h" : "—") + "</td></tr>"
+        );
+      })
+      .join("");
+    var projects =
+      '<div class="card"><h2>Projetos</h2><table class="table"><thead><tr><th>Projeto</th><th>Último dia</th><th>Etapas</th><th class="num">Tempo</th><th class="num">Cobrado</th><th class="num">Sua hora</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6" class="muted table-empty">' + esc(emptyText) + "</td></tr>") +
+      "</tbody></table></div>";
+
+    // A informação mais importante da tela vem logo depois dos cards; o resto é detalhe.
+    return head + kpis + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + cards + stages + projects;
+  }
+
+  // Dinheiro em uma imagem: o número grande (quanto a hora saiu) e uma régua de R$/h com a meta,
+  // o valor da hora das Opções, cada projeto como um ponto e você (a média). Quase sem texto.
+  // O tempo usado é o total de cada projeto, porque o valor cobrado paga o projeto inteiro.
+  function moneySection(d, st, sum, allSum, projectKeys, r, emptyText) {
+    var rate = computedRate();
+    var goal = goalValue();
+    var withValue = [];
+    var missing = [];
+    projectKeys.forEach(function (pk) {
+      // O valor cobrado paga o projeto inteiro: no período, entra a parte proporcional às horas dele ali.
+      var c = M.chargedOf(st, pk);
+      var total = allSum.byProject[pk] ? allSum.byProject[pk].total : 0;
+      var inPeriod = sum.byProject[pk] ? sum.byProject[pk].total : 0;
+      if (c != null && total > 0 && inPeriod > 0) {
+        withValue.push({ pk: pk, charged: (c * inPeriod) / total, seconds: inPeriod, perHour: c / (total / 3600) });
+      } else if (c == null) {
+        missing.push(pk);
+      }
+    });
+    var link = function (pk) {
+      return '<a href="#/projeto/' + attr(encodeURIComponent(pk)) + '">' + esc(projectName(d, pk)) + "</a>";
+    };
+    var html = '<div class="card accent"><h2>Quanto a sua hora está valendo de verdade ' + esc(r.label) + "</h2>";
+
+    var charged = 0;
+    var seconds = 0;
+    withValue.forEach(function (p) {
+      charged += p.charged;
+      seconds += p.seconds;
+    });
+    var real = withValue.length ? charged / (seconds / 3600) : null;
+    var tone = real == null || !goal ? "" : real >= goal ? "is-ok" : "is-bad";
+
+    // Lado esquerdo: o número.
+    var left = '<div class="hour-big">';
+    if (real != null) {
+      left += '<div class="hour-num ' + tone + '">' + M.fmtMoney(real) + "<small>/h</small></div>";
+      left += '<div class="hour-sub">' + M.fmtMoney(charged) + " em " + M.fmtHM(seconds) + "</div>";
+      if (goal) {
+        var diff = Math.abs(real - goal);
+        left +=
+          '<span class="hour-badge ' + tone + '">' + (real >= goal ? "▲ " + M.fmtMoney(diff) + " acima da meta" : "▼ " + M.fmtMoney(diff) + " abaixo da meta") + "</span>";
+      } else {
+        left += '<span class="hour-badge is-ghost">&nbsp;</span>';
+      }
+    } else {
+      left += '<div class="hour-num muted">R$ —<small>/h</small></div><div class="hour-sub">' + esc(emptyText || "Coloque quanto cobrou em cada projeto") + "</div>";
+      left += '<span class="hour-badge is-ghost">&nbsp;</span>';
+    }
+    left += "</div>";
+
+    // Lado direito: a régua.
+    var values = [];
+    if (real != null) values.push(real);
+    if (goal) values.push(goal);
+    if (rate != null) values.push(rate);
+    withValue.forEach(function (p) {
+      values.push(p.perHour);
+    });
+    var right = "";
+    if (values.length) {
+      var top = Math.max.apply(null, values) * 1.18;
+      var step = top > 400 ? 100 : 50;
+      var max = Math.max(step, Math.ceil(top / step) * step);
+      var pos = function (v) {
+        return Math.max(0, Math.min(100, (v / max) * 100)).toFixed(2) + "%";
+      };
+      var track = '<div class="ruler-track">';
+      if (goal) {
+        track += '<span class="zone zone-low" style="width:' + pos(goal) + '"></span>';
+        track += '<span class="zone zone-high" style="left:' + pos(goal) + '"></span>';
+      }
+      withValue.forEach(function (p) {
+        track +=
+          '<span class="pdot" style="left:' + pos(p.perHour) + '" title="' + attr(projectName(d, p.pk) + " · " + M.fmtMoney(p.perHour) + "/h") + '"></span>';
+      });
+      if (real != null) track += '<span class="you ' + tone + '" style="left:' + pos(real) + '"><b>você</b></span>';
+      track += "</div>";
+      // Marcas da meta e do valor da hora (rótulos em cima; se ficarem colados, o do valor vai para baixo).
+      var marks = "";
+      var close = goal && rate != null && Math.abs(goal - rate) / max < 0.16;
+      if (goal) marks += '<span class="mark mark-up" style="left:' + pos(goal) + '"><i></i>meta ' + M.fmtMoney(goal) + "</span>";
+      if (rate != null) marks += '<span class="mark ' + (close ? "mark-down" : "mark-up") + '" style="left:' + pos(rate) + '"><i></i>seu valor ' + M.fmtMoney(rate) + "</span>";
+      right =
+        '<div class="ruler"><div class="ruler-body">' + track + marks + '</div><div class="ruler-axis"><span>R$ 0</span><span>' + M.fmtMoney(max) + "/h</span></div>" +
+        '<div class="ruler-legend' + (withValue.length > 1 ? "" : " is-ghost") + '"><span class="pdot-key"></span>cada projeto (passe o mouse)</div>' +
+        "</div>";
+    } else {
+      right = '<div class="ruler ruler-empty">Preencha seus custos e defina sua meta em <a href="#/opcoes">Custos</a></div>';
+    }
+
+    html += '<div class="hour">' + left + right + "</div>";
+
+    var foot = [];
+    if (missing.length && withValue.length) foot.push("Sem valor cobrado: " + missing.map(link).join(", "));
+    if (values.length && (rate == null || !goal)) foot.push('<a href="#/opcoes">' + (rate == null ? "Definir o valor da sua hora" : "Definir a sua meta") + "</a>");
+    // O rodapé existe sempre (mesma altura); sem pendências, vira só o atalho para as Opções.
+    if (!foot.length) foot.push('Valor da hora e meta ficam em <a href="#/opcoes">Custos</a>');
+    html += '<div class="hour-foot">' + foot.join(" · ") + "</div>";
+    return html + "</div>";
+  }
+
+  // Ícone de cada card (o visual da plataforma mostra; o visual atual ignora).
+  var KPI_ICONS = {
+    "Tempo total": "clock",
+    "Tempo no dia": "clock",
+    "Dias trabalhados": "calendar",
+    "Dias de trabalho": "calendar",
+    "Média por dia": "avg",
+    Projetos: "folder",
+    "Etapa mais longa": "layers",
+    "Vídeos": "film",
+    Parado: "pause",
+  };
+
+  function kpi(label, value, sub) {
+    return '<div class="kpi" data-icon="' + (KPI_ICONS[label] || "") + '"><div class="label">' + esc(label) + '</div><div class="value">' + value + "</div>" + (sub ? '<div class="sub">' + esc(sub) + "</div>" : "") + "</div>";
+  }
+
+  // O calendário mostra o mesmo mês do filtro. Em outros períodos, o mês em que o período termina,
+  // com os dias fora do período apagados. As setas dele mudam o filtro também.
+  function calendarMonth(r) {
+    if (S.period === "month") return currentMonth();
+    var end = new Date(r.to != null ? Math.min(r.to - 1, Date.now()) : Date.now());
+    return { y: end.getFullYear(), m: end.getMonth() };
+  }
+
+  function calendar(d, r) {
+    var cm = calendarMonth(r);
+    var first = new Date(cm.y, cm.m, 1);
+    var next = new Date(cm.y, cm.m + 1, 1);
+    var sum = M.summarize(d.segments, { from: first.getTime(), to: next.getTime() });
+    var todayKey = M.dayKey(Date.now());
+    var html =
+      '<div class="card-head"><h2>' + esc(cap(fmtMonth.format(first))) + '</h2><span class="spacer"></span><div class="cal-nav">' +
+      '<button type="button" class="icon-btn" data-action="cal-step" data-step="-1" aria-label="Mês anterior">‹</button>' +
+      '<button type="button" class="icon-btn" data-action="cal-step" data-step="1" aria-label="Próximo mês"' + (isThisMonth(cm) ? " disabled" : "") + '>›</button></div></div><div class="cal">';
+    WEEK_ORDER.forEach(function (w) {
+      html += '<span class="cal-h">' + WEEK_SHORT[w].charAt(0) + "</span>";
+    });
+    var lead = (first.getDay() + 6) % 7; // segunda primeiro
+    for (var i = 0; i < lead; i += 1) html += '<span class="cal-blank"></span>';
+    var day = new Date(first);
+    while (day < next) {
+      var key = M.dayKey(day.getTime());
+      var v = sum.byDay[key] || 0;
+      var future = day.getTime() > Date.now();
+      var outside = (r.from != null && day.getTime() < r.from) || (r.to != null && day.getTime() >= r.to);
+      var lvl = v < 60 ? "" : v < 7200 ? " l1" : v < 14400 ? " l2" : " l3";
+      html +=
+        '<button type="button" class="cal-d' + lvl + (future ? " is-out" : "") + (outside && !future ? " is-dim" : "") + (key === todayKey ? " is-today" : "") + '"' +
+        (future ? " disabled" : ' data-action="go" data-href="#/dia/' + key + '"') +
+        ' title="' + attr(fmtShortDay.format(day) + " · " + (v >= 60 ? M.fmtHM(v) : "sem trabalho")) + '">' + day.getDate() + "</button>";
+      day.setDate(day.getDate() + 1);
+    }
+    // Sempre 6 semanas: o calendário tem a mesma altura em todo mês e nada abaixo dele se mexe.
+    var cells = lead + Math.round((next - first) / DAY);
+    for (var pad = cells; pad < 42; pad += 1) html += '<span class="cal-blank"></span>';
+    html +=
+      '</div><div class="legend-scale">menos<i style="background:#1a2023"></i><i style="background:rgba(28,207,165,.25)"></i><i style="background:rgba(28,207,165,.55)"></i><i style="background:#1ccfa5"></i>mais</div>';
+    return html;
+  }
+
+  /* --- projeto ------------------------------------------------------------------- */
+
+  function viewProject(r) {
+    var d = data();
+    var pk = r.key;
+    var st = d.state;
+    var sum = M.summarize(d.segments, { project: pk });
+    var name = projectName(d, pk);
+    var goal = goalValue();
+    var back = '<a class="back" href="#/">‹ Todos os projetos</a>';
+    if (!sum.total) {
+      var pm0 = M.projectMoney(st, pk, 0);
+      return back + '<div class="head"><h1>' + esc(name) + '</h1></div>' +
+        '<div class="card accent"><h2>Valor do projeto</h2><div class="charge-grid">' +
+        '<label class="field">Quanto você cobrou<span class="money"><span>R$</span><input id="charged-input" class="input" inputmode="decimal" data-meta="project|' + attr(pk) + '|charged" value="' + attr(moneyValue(pm0.charged)) + '" placeholder="0"></span></label>' +
+        '</div><p class="muted small">Ainda não há tempo neste projeto. O valor cobrado já fica documentado.</p></div>';
+    }
+    var status = M.getMeta(st, "project", pk, "status") === "entregue" ? "entregue" : "andamento";
+    var videoKeys = Object.keys(sum.byVideo).sort(function (a, b) {
+      return sum.byVideo[b].last - sum.byVideo[a].last;
+    });
+    var longest = null;
+    M.STAGES.forEach(function (s) {
+      if (!longest || sum.byStage[s.id] > sum.byStage[longest.id]) longest = s;
+    });
+
+    var head =
+      back +
+      '<div class="head"><h1>' + esc(name) + '</h1><div class="seg">' +
+      '<button type="button" data-action="status" data-value="andamento" class="' + (status === "andamento" ? "is-on" : "") + '">Em andamento</button>' +
+      '<button type="button" data-action="status" data-value="entregue" class="' + (status === "entregue" ? "is-on" : "") + '">Entregue</button>' +
+      '</div><span class="spacer"></span><span class="muted small">' + fmtShortDay.format(new Date(sum.first)) + " até " + fmtShortDay.format(new Date(sum.last)) + "</span></div>";
+
+    var kpis =
+      '<div class="grid kpis">' +
+      kpi("Tempo total", M.fmtHM(sum.total)) +
+      kpi("Dias de trabalho", String(Object.keys(sum.byDay).filter(function (k) {
+        return sum.byDay[k] >= 60;
+      }).length)) +
+      kpi("Etapa mais longa", longest && sum.byStage[longest.id] > 0 ? '<span style="color:' + longest.color + '">' + esc(longest.label) + "</span>" : "—") +
+      kpi("Vídeos", String(videoKeys.filter(function (k) {
+        return !M.isGeneralVideo(k);
+      }).length)) +
+      "</div>";
+
+    // Valor do projeto: o único campo que se edita aqui é "quanto você cobrou".
+    // Valor da hora e meta vêm das Opções e aparecem só como referência.
+    var pm = M.projectMoney(st, pk, sum.total);
+    pm.rate = computedRate();
+    pm.worth = pm.rate != null ? (sum.total / 3600) * pm.rate : null;
+    var hourCls = pm.perHour == null || !pm.goal ? "" : pm.status.within ? (pm.status.leftSec <= 1800 ? "is-warn" : "is-ok") : "is-bad";
+    var charge =
+      '<div class="card accent"><h2>Valor do projeto</h2><div class="charge-grid">' +
+      '<label class="field">Quanto você cobrou<span class="money"><span>R$</span><input id="charged-input" class="input" inputmode="decimal" data-meta="project|' + attr(pk) + '|charged" value="' + attr(moneyValue(pm.charged)) + '" placeholder="0"></span></label>' +
+      '<div><div class="muted small">Sua hora neste projeto</div><div class="big-money ' + hourCls + '">' + (pm.perHour != null ? M.fmtMoney(pm.perHour) + "/h" : "—") + "</div></div>" +
+      '<div><div class="muted small">Sua meta</div><div class="big-money" style="color:var(--text-2)">' + (pm.goal ? M.fmtMoney(pm.goal) + "/h" : '<a href="#/custos" class="small">Definir meta</a>') + "</div></div>" +
+      "</div>" + chargeNote(pm, status) + "</div>";
+
+    // Vídeos (só tempo e etapas; o valor é do projeto)
+    var vrows = videoKeys
+      .map(function (vk) {
+        var bv = sum.byVideo[vk];
+        return (
+          '<tr><td class="name">' + esc(videoName(d, vk)) + '</td><td class="strip-cell">' + stack(bv.byStage, true) +
+          '</td><td class="num">' + M.fmtHM(bv.total) + "</td></tr>"
+        );
+      })
+      .join("");
+    var videos =
+      '<div class="card"><h2>Vídeos</h2><table class="table"><thead><tr><th>Vídeo</th><th>Etapas</th><th class="num">Tempo</th></tr></thead><tbody>' +
+      vrows +
+      "</tbody></table></div>";
+
+    // Etapas e dias
+    var maxS = 0;
+    M.STAGES.forEach(function (s) {
+      maxS = Math.max(maxS, sum.byStage[s.id]);
+    });
+    var stagesHtml = '<div class="bars">' + M.STAGES.filter(function (s) {
+      return sum.byStage[s.id] >= 30;
+    }).map(function (s) {
+      return '<div class="b-row"><span>' + stageDot(s.id) + " " + esc(s.label) + '</span><span class="b-bar"><span style="width:' + ((sum.byStage[s.id] / maxS) * 100).toFixed(1) + "%;background:" + s.color + '"></span></span><span class="b-val">' + M.fmtHM(sum.byStage[s.id]) + "</span></div>";
+    }).join("") + "</div>";
+    var dayKeys = Object.keys(sum.byDay).sort().reverse();
+    var maxD = 0;
+    dayKeys.forEach(function (k) {
+      maxD = Math.max(maxD, sum.byDay[k]);
+    });
+    var daysHtml = '<div class="bars">' + dayKeys.slice(0, 31).map(function (k) {
+      var ds = sum.byDayStage[k];
+      return '<div class="b-row is-link" data-action="go" data-href="#/dia/' + k + '"><span>' + esc(cap(fmtShortWeek(k))) + '</span><span class="b-bar" style="width:' + Math.max(4, (sum.byDay[k] / maxD) * 100).toFixed(1) + '%">' + stack(ds, true).replace('class="stack thin"', 'class="stack thin" style="height:6px"') + '</span><span class="b-val">' + M.fmtHM(sum.byDay[k]) + "</span></div>";
+    }).join("") + "</div>";
+
+    return head + kpis + charge + videos + '<div class="grid two"><div class="card"><h2>Por etapa</h2>' + stagesHtml + '</div><div class="card"><h2>Por dia</h2>' + daysHtml + "</div></div>";
+  }
+
+  function fmtShortWeek(key) {
+    var t = M.dayFromKey(key);
+    return WEEK_SHORT[new Date(t).getDay()] + " " + fmtShortDay.format(new Date(t));
+  }
+
+  function chargeNote(pm, status) {
+    var lines = [];
+    if (pm.charged == null) {
+      lines.push(
+        status === "entregue"
+          ? "Coloque quanto você cobrou para ver quanto a sua hora valeu."
+          : "Coloque quanto você cobrou (ou vai cobrar) para acompanhar a sua hora enquanto trabalha.",
+      );
+    } else if (pm.status) {
+      lines.push(
+        pm.status.within
+          ? "Dentro da meta: ainda cabem <b>" + M.fmtHM(pm.status.leftSec) + "</b> de trabalho antes da sua hora ficar abaixo de " + M.fmtMoney(pm.goal) + "."
+          : '<span class="is-bad">Abaixo da meta:</span> você passou <b>' + M.fmtHM(pm.status.overSec) + "</b> do tempo que esse valor pagava na sua meta.",
+      );
+    }
+    if (pm.worth != null) {
+      var worth = "Pelo valor da sua hora (" + M.fmtMoney(pm.rate) + "/h), este tempo vale <b>" + M.fmtMoney(pm.worth) + "</b>";
+      if (pm.charged != null && Math.abs(pm.worth - pm.charged) >= 1) {
+        worth +=
+          pm.charged > pm.worth
+            ? ". Você cobrou " + M.fmtMoney(pm.charged - pm.worth) + " acima disso"
+            : '. Você cobrou <span class="is-bad">' + M.fmtMoney(pm.worth - pm.charged) + " abaixo disso</span>";
+      }
+      lines.push(worth + ".");
+    } else {
+      lines.push('Defina o valor da sua hora em <a href="#/opcoes">Custos</a> para ver quanto este tempo vale.');
+    }
+    return lines
+      .map(function (l, i) {
+        return '<div class="note' + (i ? " muted" : "") + '"' + (i ? ' style="margin-top:4px"' : "") + ">" + l + "</div>";
+      })
+      .join("");
+  }
+
+  /* --- dia (correções) ---------------------------------------------------------- */
+
+  function viewDay(r) {
+    var d = data();
+    var dayStart = M.dayFromKey(r.day);
+    if (!isFinite(dayStart)) dayStart = M.startOfDay(Date.now());
+    var dayEnd = M.nextDay(dayStart);
+    var dayKey = M.dayKey(dayStart);
+    var prev = new Date(dayStart);
+    prev.setDate(prev.getDate() - 1);
+    var next = new Date(dayStart);
+    next.setDate(next.getDate() + 1);
+    var isToday = dayKey === M.dayKey(Date.now());
+
+    var items = [];
+    d.segments.forEach(function (s) {
+      if (s.s1 > dayStart && s.s0 < dayEnd) items.push(s);
+    });
+    d.idles.forEach(function (s) {
+      if (s.s1 > dayStart && s.s0 < dayEnd) items.push(s);
+    });
+    // Trechos seguidos do mesmo vídeo e etapa viram um bloco só (os registros continuam separados).
+    items = M.mergeBlocks(items);
+    S.dayGroups = items;
+    var sum = M.summarize(d.segments, { from: dayStart, to: dayEnd });
+
+    var head =
+      // Setas primeiro (lugar fixo: o título muda de largura de um dia para outro) e "Hoje" sempre presente.
+      '<div class="head"><div class="cal-nav">' +
+      '<button type="button" class="icon-btn" data-action="go" data-href="#/dia/' + M.dayKey(prev.getTime()) + '" aria-label="Dia anterior">‹</button>' +
+      '<button type="button" class="icon-btn" data-action="go" data-href="#/dia/' + M.dayKey(next.getTime()) + '" aria-label="Próximo dia"' + (next.getTime() > Date.now() ? " disabled" : "") + ">›</button></div>" +
+      "<h1>" + esc(cap(fmtLongDay.format(new Date(dayStart)))) + "</h1>" +
+      '<span class="spacer"></span><button type="button" class="btn btn-sm" data-action="go" data-href="#/dia/' + M.dayKey(Date.now()) + '"' + (isToday ? " disabled" : "") + ">Hoje</button>" +
+      '<input type="date" class="input input-sm" style="width:150px" data-action="day-pick" value="' + dayKey + '" max="' + M.dayKey(Date.now()) + '"></div>';
+
+    // Janela da linha: da primeira à última hora com trabalho (mínimo 3 h). Dia vazio: 9h às 18h.
+    var minT = items.length ? Math.max(dayStart, items[0].s0) : dayStart + 9 * 3600000;
+    var maxT = items.length ? dayStart : dayStart + 18 * 3600000;
+    items.forEach(function (s) {
+      maxT = Math.max(maxT, Math.min(dayEnd, s.s1));
+    });
+    var w0 = new Date(minT);
+    w0.setMinutes(0, 0, 0);
+    var w1 = new Date(maxT);
+    if (w1.getMinutes() || w1.getSeconds()) {
+      w1.setMinutes(0, 0, 0);
+      w1.setHours(w1.getHours() + 1);
+    }
+    var a = w0.getTime();
+    var b = Math.max(w1.getTime(), a + 3 * 3600000);
+    if (b > dayEnd) {
+      b = dayEnd;
+      a = Math.max(dayStart, Math.min(a, b - 3 * 3600000));
+    }
+    var span = b - a;
+
+    var blocks = items
+      .map(function (s) {
+        var x0 = Math.max(s.s0, a);
+        var x1 = Math.min(s.s1, b);
+        if (x1 <= x0) return "";
+        var stg = M.STAGE_BY_ID[s.stage];
+        var idle = s.type === "idle";
+        var title = hhmm(s.s0) + "–" + hhmm(s.s1) + " · " + M.fmtHM(s.sec) + " · " + (idle ? "Parado" : (stg ? stg.label : "")) + " · " + videoName(d, s.video ? s.video.key : "");
+        return (
+          '<button type="button" class="tl-block' + (idle ? " is-idle" : "") + (s.live ? " is-live" : "") + (S.sel === s.id ? " is-sel" : "") + '" data-action="block" data-id="' + attr(s.id) +
+          '" title="' + attr(title) + '" data-f0="' + ((x0 - a) / span).toFixed(6) + '" data-f1="' + ((x1 - a) / span).toFixed(6) + '" style="left:calc(' + (((x0 - a) / span) * 100).toFixed(3) + "% + 1px);width:calc(" + (((x1 - x0) / span) * 100).toFixed(3) + "% - 2px);" + (idle ? "" : "background:" + (stg ? stg.color : "#7c878d")) + '"></button>'
+        );
+      })
+      .join("");
+    var stepH = span > 10 * 3600000 ? 2 : 1;
+    var axis = "";
+    for (var t = a; t <= b; t += stepH * 3600000) {
+      axis += '<span style="left:' + (((t - a) / span) * 100).toFixed(2) + '%">' + hhmm(t) + "</span>";
+    }
+
+    var summary =
+      '<div class="grid kpis">' + kpi("Tempo no dia", M.fmtHM(sum.total)) +
+      kpi("Projetos", String(Object.keys(sum.byProject).filter(function (k) {
+        return sum.byProject[k].total >= 60;
+      }).length)) +
+      kpi("Parado", M.fmtHM(d.idles.reduce(function (acc, s) {
+        return acc + Math.max(0, Math.min(s.s1, dayEnd) - Math.max(s.s0, dayStart)) / 1000;
+      }, 0)), "não entrou na conta") +
+      "</div>";
+
+    S.tl = { a: a, b: b, dayKey: dayKey };
+    var line =
+      '<div class="card"><div class="card-head"><h2>Linha do dia</h2><span class="spacer"></span><span class="muted small">Clique num bloco para corrigir · arraste na linha para marcar um intervalo</span></div>' +
+      '<div class="tl-wrap"><div class="timeline" data-tl="1">' + blocks + selOverlay() + '</div><div class="tl-axis">' + axis + "</div>" + selPopover() + "</div>" +
+      legend(sum.byStage) + editor(d, items, dayStart) + "</div>";
+
+    // Lista
+    var rows = items
+      .map(function (s) {
+        var idle = s.type === "idle";
+        var stg = M.STAGE_BY_ID[s.stage];
+        return (
+          '<tr class="is-link' + (S.sel === s.id ? " is-focus" : "") + '" data-action="block" data-id="' + attr(s.id) + '"><td class="muted" style="white-space:nowrap">' + hhmm(s.s0) + " – " + hhmm(s.s1) + "</td><td>" +
+          (idle ? '<span class="muted">Parado</span>' : stageDot(s.stage) + " " + esc(stg ? stg.label : "")) +
+          '</td><td><span class="name">' + esc(videoName(d, s.video ? s.video.key : "")) + '</span> <span class="muted small">' + esc(projectName(d, s.project ? s.project.key : "")) + "</span></td><td>" +
+          (idle ? (s.live ? '<span class="pill">parado agora</span>' : "") : s.live ? '<span class="pill is-live">contando</span>' : s.hand ? '<span class="pill is-hand">ajustado à mão</span>' : s.recovered ? '<span class="pill">recuperado</span>' : outsidePill(s)) +
+          '</td><td class="num">' + M.fmtHM(s.sec) + "</td></tr>"
+        );
+      })
+      .join("");
+    var list =
+      '<div class="card"><h2>Trechos</h2><table class="table"><tbody>' +
+      (rows || '<tr><td class="muted table-empty">Nenhum trecho neste dia</td></tr>') +
+      "</tbody></table></div>";
+
+    // Trocar etapa de um intervalo
+    var range =
+      '<div class="card"><h2>Corrigir um intervalo</h2><div class="ed-row" style="margin-top:0">Das <input class="input time-input" id="rg-from" placeholder="17:30"> às <input class="input time-input" id="rg-to" placeholder="17:40">' +
+      '<button type="button" class="btn btn-sm" data-action="range-idle">Eu estava parado</button><span class="muted">ou era</span><select class="select" id="rg-stage" style="min-width:170px">' +
+      M.STAGES.map(function (s) {
+        return '<option value="' + s.id + '">' + esc(s.label) + "</option>";
+      }).join("") +
+      '</select><button type="button" class="btn btn-primary btn-sm" data-action="range-retag">Aplicar</button></div></div>';
+
+    return head + summary + line + range + list;
+  }
+
+  /* --- blocos da linha do dia em pixels ----------------------------------------- */
+
+  // Posiciona os blocos em pixels: cada bloco tem pelo menos 4px e sempre 2px de respiro do anterior.
+  // Um trecho de segundos empurra o seguinte uns pixels, em vez de grudar nele.
+  var GAP_PX = 2;
+  var MIN_PX = 4;
+  function layoutTimeline() {
+    var tl = document.querySelector("[data-tl]");
+    if (!tl) return;
+    var width = tl.clientWidth;
+    if (!width) return;
+    var prevEnd = -Infinity;
+    Array.prototype.forEach.call(tl.querySelectorAll(".tl-block"), function (b) {
+      var x0 = Number(b.getAttribute("data-f0")) * width;
+      var x1 = Number(b.getAttribute("data-f1")) * width;
+      var left = Math.max(x0 + GAP_PX / 2, prevEnd + GAP_PX);
+      var right = Math.max(x1 - GAP_PX / 2, left + MIN_PX);
+      if (right > width) {
+        right = width;
+        left = Math.min(left, right - MIN_PX);
+      }
+      b.style.left = left.toFixed(1) + "px";
+      b.style.width = (right - left).toFixed(1) + "px";
+      prevEnd = right;
+    });
+  }
+  window.addEventListener("resize", layoutTimeline);
+
+  /* --- seleção de intervalo na linha do dia (arrastar) ------------------------- */
+
+  function tlPos(t) {
+    return (((t - S.tl.a) / (S.tl.b - S.tl.a)) * 100).toFixed(3) + "%";
+  }
+
+  function selOverlay() {
+    if (!S.selRange || !S.tl) return "";
+    return '<span class="tl-sel" style="left:' + tlPos(S.selRange.from) + ";width:calc(" + tlPos(S.selRange.to) + " - " + tlPos(S.selRange.from) + ')"></span>';
+  }
+
+  // Balão flutuante sob a seleção: por cima da área de correção, não empurra a página.
+  function selPopover() {
+    if (!S.selRange || !S.tl) return "";
+    var r = S.selRange;
+    var mid = (r.from + r.to) / 2;
+    var pct = Math.max(14, Math.min(86, ((mid - S.tl.a) / (S.tl.b - S.tl.a)) * 100));
+    var chips = M.STAGES.map(function (st) {
+      return '<button type="button" class="chip chip-sm" data-action="sel-stage" data-stage="' + st.id + '">' + stageDot(st.id) + esc(st.short) + "</button>";
+    }).join("");
+    return (
+      '<div class="tl-pop" style="left:' + pct.toFixed(2) + '%">' +
+      '<div class="tl-pop-head"><b>' + hhmm(r.from) + " – " + hhmm(r.to) + "</b> · " + M.fmtHM((r.to - r.from) / 1000) + "</div>" +
+      '<button type="button" class="btn btn-sm btn-primary tl-pop-main" data-action="sel-idle">Eu estava parado</button>' +
+      '<div class="tl-pop-label">ou eu estava em</div><div class="chips">' + chips + "</div>" +
+      '<button type="button" class="link link-muted tl-pop-cancel" data-action="sel-cancel">Cancelar</button></div>'
+    );
+  }
+
+  // Quanto do bloco foi fora do Premiere (com "contar fora" ligado).
+  function outsidePill(g) {
+    if (!g.sec || !g.outsideSec) return "";
+    var share = g.outsideSec / g.sec;
+    if (share >= 0.5) return '<span class="pill" title="' + attr(M.fmtHM(g.outsideSec) + " fora do Premiere") + '">fora do Premiere</span>';
+    if (share >= 0.1) return '<span class="pill" title="' + attr(M.fmtHM(g.outsideSec) + " fora do Premiere") + '">parte fora</span>';
+    return "";
+  }
+
+  function findItem(d, id) {
+    var groups = S.dayGroups || [];
+    for (var g = 0; g < groups.length; g += 1) if (groups[g].id === id) return groups[g];
+    var all = d.segments.concat(d.idles);
+    for (var i = 0; i < all.length; i += 1) if (all[i].id === id) return all[i];
+    return null;
+  }
+
+  function editor(d, items, dayStart) {
+    // A área de correção existe sempre (altura reservada): abrir e fechar não empurra a página.
+    var s = S.sel ? findItem(d, S.sel) : null;
+    if (!s) {
+      return (
+        '<div class="editor is-idle">' +
+        (items.length ? "Clique num bloco da linha para trocar a etapa, o horário ou o vídeo" : "Nenhum tempo registrado neste dia") +
+        "</div>"
+      );
+    }
+    var dur = M.fmtHM(s.sec != null ? s.sec : (s.s1 - s.s0) / 1000) + (s.parts && s.parts.length > 1 ? " (" + s.parts.length + " trechos juntos)" : "");
+    var where = esc(videoName(d, s.video ? s.video.key : "")) + ' <span class="muted">· ' + esc(projectName(d, s.project ? s.project.key : "")) + "</span>";
+    if (s.type === "idle") {
+      return (
+        '<div class="editor"><div class="ed-head">Parado das <b>' + hhmm(s.s0) + "</b> às <b>" + hhmm(s.s1) + "</b> (" + dur + ") · " + where + "</div>" +
+        '<div class="ed-row" style="margin-top:0"><span>Estava trabalhando (assistindo uma referência, pensando)?</span>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-action="ed-idle-work"' + (s.live ? " disabled" : "") + ">Contar como trabalho</button>" +
+        (s.live ? '<span class="muted small">Ainda está parado agora</span>' : "") + "</div></div>"
+      );
+    }
+    var chips = M.STAGES.map(function (st) {
+      return '<button type="button" class="chip' + (s.stage === st.id ? " is-on" : "") + '" data-action="ed-stage" data-stage="' + st.id + '">' + stageDot(st.id) + esc(st.label) + "</button>";
+    }).join("");
+    var pk = s.project ? s.project.key : "";
+    var videoOptions = Object.keys(d.videos)
+      .filter(function (vk) {
+        return d.videos[vk].project === pk && !M.isGeneralVideo(vk);
+      })
+      .map(function (vk) {
+        return '<option value="' + attr(vk) + '"' + (s.video && s.video.key === vk ? " selected" : "") + ">" + esc(d.videos[vk].name) + "</option>";
+      });
+    var general = M.generalVideo({ key: pk });
+    videoOptions.push('<option value="' + attr(general.key) + '"' + (s.video && s.video.key === general.key ? " selected" : "") + ">Geral do projeto</option>");
+
+    return (
+      '<div class="editor"><div class="ed-head"><b>' + hhmm(s.s0) + " – " + hhmm(s.s1) + "</b> · " + dur + " · " + where + (s.live ? ' <span class="pill is-live">contando</span>' : "") + "</div>" +
+      '<div class="chips">' + chips + "</div>" +
+      '<div class="ed-row">Horário <input class="input time-input" id="ed-start" value="' + hhmm(s.s0) + '"> até <input class="input time-input" id="ed-end" value="' + hhmm(s.s1) + '"' + (s.live ? " disabled" : "") + '><button type="button" class="btn btn-sm" data-action="ed-time">Salvar horário</button>' +
+      '<span class="muted small" style="margin-left:8px">Para mudar só uma parte, arraste na linha</span></div>' +
+      '<div class="ed-row">Vídeo <select class="select" data-action="ed-move">' + videoOptions.join("") + "</select>" +
+      '<span class="spacer" style="flex:1"></span><button type="button" class="btn btn-sm btn-danger' + (S.armed === s.id ? " is-armed" : "") + '" data-action="ed-delete">' + (S.armed === s.id ? "Confirmar: apagar este trecho" : "Apagar trecho") + "</button></div></div>"
+    );
+  }
+
+
+
+  function idleNote(d, pk) {
+    var idleSec = (d.idles || []).filter(function(i){ return i.project && i.project.key === pk; })
+      .reduce(function(acc,i){ return acc + Math.max(0,(i.s1-i.s0)/1000); },0);
+    if (!(idleSec > 0)) return "";
+    var rate = computedRate();
+    var lost = rate != null ? (idleSec/3600)*rate : null;
+    return '<p class="muted small">Tempo parado fora do Premiere: <strong>' + M.fmtHM(idleSec) + '</strong>' +
+      (lost != null ? ' · pelo valor da sua hora, isso é <strong>' + M.fmtMoney(lost) + '</strong> que você deixou de faturar.' : '.') + '</p>';
+  }
+
+  /* Modo seleção: botão Selecionar nas listas com itens excluíveis. */
+  var selectMode = {};
+  try { selectMode = JSON.parse(sessionStorage.getItem("rt.selectMode") || "{}"); } catch(e) {}
+  function selToolbar(list) {
+    if (!selectMode[list]) return '<div class="rt-selbar"><button type="button" class="btn btn-sm" data-rt-action="select-toggle" data-list="'+list+'">Selecionar</button></div>';
+    return '<div class="rt-selbar"><button type="button" class="btn btn-sm btn-danger" data-rt-action="select-delete" data-list="'+list+'" data-sel-count>Excluir selecionados (0)</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="select-cancel" data-list="'+list+'">Cancelar</button></div>';
+  }
+  function selCell(list, id) {
+    return selectMode[list] ? '<td class="rt-selcell"><input type="checkbox" data-sel-check="'+list+'" value="'+attr(id)+'"></td>' : '';
+  }
+  function selHead(list) { return selectMode[list] ? '<th class="rt-selcell"></th>' : ''; }
+  window.__rtSelect = { set: function(list,on){ selectMode[list]=!!on; try { sessionStorage.setItem("rt.selectMode", JSON.stringify(selectMode)); } catch(e) {} } };
+
+  function viewProjects() {
+    var d = data();
+    var allSum = M.summarize(d.segments, {});
+    var list = window.TTLocal ? window.TTLocal.projects() : [];
+    var rows = list.map(function(p){
+      var total = allSum.byProject[p.key] ? allSum.byProject[p.key].total : 0;
+      var recs = S.records.filter(function(r){ return r.project && r.project.key === p.key; }).length;
+      var charged = M.chargedOf(d.state, p.key);
+      var perHour = charged != null && total > 0 ? charged / (total / 3600) : null;
+      return '<tr>' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
+        (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') +
+        '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
+        '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
+        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="open-project" data-key="' + attr(p.key) + '">Abrir</button> ' +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
+    }).join("");
+    return '<div class="head"><h1>Projetos</h1></div>' +
+      '<div class="card"><h2>Todos os projetos</h2>' + selToolbar("projects") + '<table class="table"><thead><tr>' + selHead("projects") + '<th>Projeto</th><th class="num">Tempo</th><th class="num">Registros</th><th>Quanto você cobrou</th><th class="num">Sua hora</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6" class="muted table-empty">Nenhum projeto criado ainda.</td></tr>') +
+      '</tbody></table><p class="muted small">Excluir um projeto apaga também os registros de tempo dele. Use para limpar projetos de teste.</p></div>';
+  }
+
+  /* Indicadores do topo (desenho do Ruan): pílulas/cards lado a lado.
+     Custos: valor da hora, piso, mínimo saudável, ideal — só leitura,
+     o custo da hora é o único valor não editável do app.
+     Equipamentos: valor total, depreciação, média de vida útil. */
+  function statPill(label, value, sub) {
+    return '<div class="rt-stat"><div class="rt-stat-label">' + esc(label) + '</div>' +
+      '<div class="rt-stat-value">' + value + '</div>' +
+      (sub ? '<div class="rt-stat-sub">' + sub + '</div>' : '') + '</div>';
+  }
+  function moneyPerHour(v) { return v == null ? '—' : M.fmtMoney(v) + '/h'; }
+
+  function viewCosts() {
+    var s = settings();
+    var costs = window.TTLocal && window.TTLocal.costs ? window.TTLocal.costs() : [];
+    var monthly = monthlyCosts();
+    var lv = priceLevels();
+    var costRows = costs.map(function(c){
+      return '<tr>' + selCell("costs", c.id) + '<td class="name">' + esc(c.name) + '</td><td><span class="pill">' + esc(c.category || "Outros") + '</span></td><td class="num">' + M.fmtMoney(Number(c.value)) +
+        '</td><td class="muted">' + (c.period === "year" ? "por ano" : "por mês") +
+        '</td><td class="num"><button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-cost" data-id="' + attr(c.id) + '">Excluir</button></td></tr>';
+    }).join("");
+    var byCategory = {};
+    costs.forEach(function(c){
+      var cat = c.category || "Outros";
+      byCategory[cat] = (byCategory[cat] || 0) + (c.period === "year" ? Number(c.value)/12 : Number(c.value));
+    });
+    var categoryTotals = Object.keys(byCategory).length ?
+      '<p class="muted small">' + Object.keys(byCategory).sort().map(function(cat){
+        return esc(cat) + ': ' + M.fmtMoney(byCategory[cat]) + '/mês';
+      }).join(' · ') + '</p>' : '';
+    var stats = '<div class="rt-stats rt-stats-4">' +
+      statPill("Valor da hora", moneyPerHour(computedRate()),
+        computedRate() != null ? M.fmtMoney(monthlyTotal()) + '/mês ÷ ' + hoursMonth() + 'h faturáveis' : 'Preencha os custos abaixo') +
+      statPill("Valor do piso", moneyPerHour(lv && lv.piso), 'Empate: abaixo disso você paga para trabalhar') +
+      statPill("Mínimo saudável", moneyPerHour(lv && lv.saudavel), lv ? '+30% · meia diária ' + M.fmtMoney(lv.saudavel*4) + ' · diária ' + M.fmtMoney(lv.saudavel*8) : '+30% sobre o piso') +
+      statPill("Ideal", moneyPerHour(lv && lv.ideal), lv ? '+50% · meia diária ' + M.fmtMoney(lv.ideal*4) + ' · diária ' + M.fmtMoney(lv.ideal*8) : '+50% sobre o piso') +
+      '</div>';
+    /* Insumos do cálculo, compactos e discretos dentro do bloco:
+       horas faturáveis, pró-labore e meta continuam editáveis. */
+    var inputs = '<div class="rt-cost-inputs">' +
+      '<label class="rt-field"><span>Horas faturáveis/mês</span><input class="input" inputmode="decimal" data-meta="user|me|hoursMonth" value="' + attr(hoursMonth()) + '" placeholder="88"></label>' +
+      '<label class="rt-field"><span>Pró-labore mensal</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|proLabore" value="' + attr(moneyValue(s.proLabore)) + '" placeholder="0"></span></label>' +
+      '<label class="rt-field"><span>Meta de valor da hora</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|goal" value="' + attr(moneyValue(s.goal)) + '" placeholder="100"></span></label>' +
+      '<p class="muted small rt-cost-inputs-note">Custo mensal completo: ' + M.fmtMoney(monthlyTotal()) + '/mês (operação ' + M.fmtMoney(monthly) + ' + pró-labore ' + M.fmtMoney(metaSetting("proLabore")) + ' + depreciação ' + M.fmtMoney(depreciationTotal()) + '). O valor da hora sai dessa conta e não é editável.</p>' +
+      '</div>';
+    return '<div class="head"><h1>Custos operacionais</h1></div>' + stats +
+      '<div class="card"><h2>Custos operacionais</h2>' + inputs +
+      '<div class="rt-cost-form">' +
+      '<label class="rt-field rt-field-name"><span>Nome do custo</span><input id="rt-cost-name" class="input" placeholder="Ex.: Premiere"></label>' +
+      '<label class="rt-field"><span>Categoria</span><select id="rt-cost-category" class="select"><option>Assinaturas e programas</option><option>Equipamentos</option><option>Internet e telefone</option><option>Impostos e MEI</option><option>Transporte</option><option>Alimentação</option><option>Marketing</option><option>Outros</option></select></label>' +
+      '<label class="rt-field rt-field-value"><span>Valor</span><span class="money"><span>R$</span><input id="rt-cost-value" class="input" inputmode="decimal" placeholder="0,00"></span></label>' +
+      '<label class="rt-field rt-field-period"><span>Período</span><select id="rt-cost-period" class="select"><option value="month">por mês</option><option value="year">por ano</option></select></label>' +
+      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="add-cost">Adicionar</button>' +
+      '</div>' +
+      selToolbar("costs") + '<table class="table"><thead><tr>' + selHead("costs") + '<th>Custo</th><th>Categoria</th><th class="num">Valor</th><th>Período</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (costRows || '<tr><td colspan="5" class="muted table-empty">Nenhum custo cadastrado ainda.</td></tr>') +
+      '</tbody></table>' +
+      categoryTotals +
+      '<p><strong>Total mensal equivalente: ' + M.fmtMoney(monthly) + '/mês</strong></p></div>';
+  }
+
+  function viewEquipment() {
+    var s = settings();
+    var items = equipmentItems();
+    var totalValue = items.reduce(function(acc,it){ return acc + (Number(it[1]) || 0); }, 0);
+    var avgLife = items.length ? items.reduce(function(acc,it){ return acc + (Number(it[2]) || 0); }, 0) / items.length : null;
+    var fmtNum = function(v){ return String(Math.round(v*10)/10).replace(".", ","); };
+    var stats = '<div class="rt-stats rt-stats-3">' +
+      statPill("Valor total", items.length ? M.fmtMoney(totalValue) : '—',
+        items.length ? items.length + (items.length === 1 ? ' equipamento' : ' equipamentos') + ' no inventário' : 'Nenhum equipamento cadastrado') +
+      statPill("Depreciação", M.fmtMoney(depreciationTotal()) + '/mês',
+        items.length ? 'Calculada item a item, entra no valor da hora' : 'Valor manual, entra no valor da hora') +
+      statPill("Média de dias útil", avgLife != null ? fmtNum(avgLife) + ' meses' : '—',
+        avgLife != null ? '≈ ' + Math.round(avgLife*30) + ' dias de vida útil média' : 'Média da vida útil dos itens') +
+      '</div>';
+    var table = items.length ?
+      selToolbar("equipment") + '<table class="table"><thead><tr>' + selHead("equipment") + '<th>Equipamento</th><th class="num">Valor</th><th class="num">Vida útil</th><th class="num">Depreciação/mês</th><th class="num">Ações</th></tr></thead><tbody>' +
+      items.map(function(it,ix){ return '<tr>'+selCell("equipment",ix)+'<td class="name">'+esc(it[0])+'</td><td class="num">'+M.fmtMoney(Number(it[1]))+'</td><td class="num">'+esc(it[2])+' meses</td><td class="num">'+M.fmtMoney(Number(it[2])>0 ? Number(it[1])/Number(it[2]) : 0)+'</td><td class="num"><button type="button" class="btn btn-sm btn-danger" data-rt-action="equip-delete" data-id="'+ix+'" data-name="'+attr(it[0])+'">Excluir</button></td></tr>'; }).join("") +
+      '</tbody></table>' :
+      '<p class="muted">Nenhum equipamento cadastrado. Com inventário, a depreciação é calculada item a item e substitui o valor manual.</p>';
+    /* Depreciação manual só quando não há inventário, discreta. */
+    var manual = items.length ? '' :
+      '<div class="rt-cost-inputs"><label class="rt-field"><span>Depreciação manual (R$/mês)</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|depreciation" value="' + attr(moneyValue(s.depreciation)) + '" placeholder="0"></span></label>' +
+      '<p class="muted small rt-cost-inputs-note">Reserva mensal para repor seu setup enquanto não há inventário. Ao cadastrar equipamentos, a depreciação passa a ser calculada item a item.</p></div>';
+    return '<div class="head"><h1>Equipamentos</h1></div>' + stats +
+      '<div class="card"><h2>Equipamentos</h2>' + table + manual +
+      '<div class="rt-equip-form">' +
+      '<label class="rt-field rt-field-name"><span>Nome do equipamento</span><input id="rt-equip-name" class="input" placeholder="Ex.: Mac mini"></label>' +
+      '<label class="rt-field"><span>Valor de reposição</span><span class="money"><span>R$</span><input id="rt-equip-value" class="input" inputmode="decimal" placeholder="3.000"></span></label>' +
+      '<label class="rt-field"><span>Vida útil (meses)</span><input id="rt-equip-life" class="input" inputmode="numeric" value="36"></label>' +
+      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="equip-add">Adicionar</button></div></div>';
+  }
+
+  /* Serviços: lista editável e persistida (meta user|me|services). Os 18 da
+     planilha são só o ponto de partida da primeira abertura; depois tudo é
+     editável. O único valor não editável do app é o custo da hora (Custos). */
+  var SERVICE_SEED = [
+    ["cap6","Captação","Diária Completa de Captação (6h)",8,60,"6h gravação + 2h logística/backup (sem edição)"],
+    ["cap8","Captação","Diária Completa de Captação (8h)",10,60,"8h gravação + 2h logística/backup, luz e áudio + cláusula alimentação"],
+    ["cap12","Captação","Diária Completa de Captação (12h)",14,60,"12h gravação + 2h logística/backup + adicional hora extra e alimentação"],
+    ["cap4","Captação","Diária Completa de Captação (4h)",6,60,"4h gravação + 2h logística/backup (sem edição)"],
+    ["cap6s","Captação","Diária Completa de Captação (6h) - Storymaker",8,60,"6h gravação + 2h logística/backup (sem edição)"],
+    ["cap8s","Captação","Diária Completa de Captação (8h) - Storymaker",10,60,"8h gravação + 2h logística/backup, luz e áudio + cláusula alimentação"],
+    ["cap12s","Captação","Diária Completa de Captação - Storymaker",14,60,"12h gravação + 2h logística/backup + adicional hora extra e alimentação"],
+    ["reels-simples","Edição","Reels / TikTok Simples (até 60s)",2.5,60,"Cortes dinâmicos, legenda simples, trilha e cor básica"],
+    ["reels-highlights","Edição","Reels / Highlights Dinâmico (até 90s)",4.5,60,"Sound design, speed ramps, color grading e legendas animadas"],
+    ["youtube","Edição","Vídeo YouTube / Institucional (3 a 8 min)",7,60,"Decupagem de bruto longo, narrativa, letterings e mixagem"],
+    ["aftermovie","Edição","Aftermovie / Casamento Documental",14,60,"Seleção minuciosa, storytelling, color grading e mixagem"],
+    ["realtime-curto","Realtime","Realtime Jogo / Turno Curto (até 3h)",3,100,"Captação + 2 a 3 pílulas/Reels editados no local (urgência)"],
+    ["realtime-estendido","Realtime","Realtime Turno Estendido / Torneio (6h)",6,100,"Cobertura contínua + 4 a 6 vídeos curtos + 1 resumo final"],
+    ["realtime-full","Realtime","Realtime Diária Full (8h a 10h)",9,100,"Cobertura integral de evento/torneio com entregas constantes"],
+    ["post-estatico","Design","Post Estático / Story Avulso",1,60,"Arte única na identidade visual (até 2 alterações)"],
+    ["carrossel","Design","Carrossel Estratégico (5 a 8 lâminas)",2.5,60,"Diagramação, hierarquia de leitura e tratamento de imagem"],
+    ["thumbnail","Design","Thumbnail YouTube / Capa de Vídeo",1.25,60,"Recorte, composição, luz/cor e tipografia de contraste"],
+    ["pacote-social","Design","Pacote Social Media (12 artes/mês)",10,55,"3 artes/semana (mix de estáticos e carrosséis)"]
+  ].map(function(a){ return {id:a[0],cat:a[1],name:a[2],hours:a[3],base:a[4],scope:a[5]}; });
+  var servicesCache = null;
+  /* Sem preço comercial: o valor do serviço é sempre horas × base.
+     Registros antigos com o campo price são limpos na leitura. */
+  function cleanService(sv){
+    return {id:String(sv.id||"svc-"+Date.now()),cat:String(sv.cat||"Personalizado"),
+      name:String(sv.name||"Serviço"),hours:Number(sv.hours)||0,base:Number(sv.base)||0,
+      scope:String(sv.scope||"")};
+  }
+  function serviceList() {
+    if (servicesCache) return servicesCache;
+    var raw = settings().services;
+    if (raw) { try {
+      var parsed = JSON.parse(raw);
+      servicesCache = parsed.map(cleanService);
+      if (window.TTLocal && parsed.some(function(sv){ return sv && "price" in sv; }))
+        window.TTLocal.setMeta("user","me","services",JSON.stringify(servicesCache));
+      return servicesCache;
+    } catch(e) {} }
+    // Primeira abertura: semeia da planilha e migra customServices antigos.
+    var list = JSON.parse(JSON.stringify(SERVICE_SEED));
+    var extra = [];
+    try { extra = JSON.parse(settings().customServices || "[]"); } catch(e) {}
+    extra.forEach(function(c,i){
+      var h = Number(c[1]) || 0, pr = Number(c[2]) || 0;
+      list.push({id:"custom-"+Date.now()+"-"+i,cat:"Personalizado",name:String(c[0]||"Serviço"),hours:h,base:h>0?Math.round(pr/h*100)/100:60,scope:""});
+    });
+    servicesCache = list;
+    if (window.TTLocal) {
+      window.TTLocal.setMeta("user","me","services",JSON.stringify(list));
+      if (extra.length) window.TTLocal.setMeta("user","me","customServices","[]");
+    }
+    return list;
+  }
+  function svcCalc(sv){ return (Number(sv.hours)||0) * (Number(sv.base)||0); }
+  function numVal(v){ return String(v==null?"":v).replace(".",","); }
+
+  function viewServices() {
+    var sel = !!selectMode.services;
+    var rows = serviceList().map(function(sv){
+      function inp(field,val,cls,mode){ return '<input class="rt-svc-in '+(cls||"")+'" inputmode="'+(mode||"text")+'" data-svc-id="'+attr(sv.id)+'" data-svc-field="'+field+'" value="'+attr(val)+'" aria-label="'+field+'">'; }
+      function area(field,val,cls){ var rows = Math.min(4, Math.max(1, Math.ceil(String(val||"").length/(field==="scope"?40:34)))); return '<textarea class="rt-svc-in rt-svc-area '+(cls||"")+'" rows="'+rows+'"'+(field==="scope"?' placeholder="Escopo incluso"':'')+' data-svc-id="'+attr(sv.id)+'" data-svc-field="'+field+'" aria-label="'+field+'">'+esc(val)+'</textarea>'; }
+      return '<tr>'+selCell("services",sv.id)+
+      '<td class="rt-svc-catcell">'+inp("cat",sv.cat,"rt-svc-cat")+'</td>'+
+      '<td class="rt-svc-main">'+area("name",sv.name,"rt-svc-name")+
+        (sv.scope ? area("scope",sv.scope,"rt-svc-scope") : area("scope","","rt-svc-scope rt-svc-scope-empty"))+'</td>'+
+      '<td class="num"><span class="rt-svc-numwrap">'+inp("hours",numVal(sv.hours),"rt-svc-num","decimal")+'<span class="rt-svc-suffix">h</span></span></td>'+
+      '<td class="num"><span class="rt-svc-numwrap"><span class="rt-svc-prefix">R$</span>'+inp("base",numVal(sv.base),"rt-svc-num","decimal")+'</span></td>'+
+      '<td class="num rt-svc-value" data-svc-calc="'+attr(sv.id)+'">'+M.fmtMoney(svcCalc(sv))+'</td>'+
+      '<td class="num rt-svc-actions"><button type="button" class="btn btn-sm btn-danger" data-rt-action="service-delete" data-id="'+attr(sv.id)+'" data-name="'+attr(sv.name)+'">Excluir</button></td></tr>';
+    }).join("");
+    var cols = (sel ? '<col class="rt-col-sel">' : '') +
+      '<col class="rt-col-cat"><col><col class="rt-col-hours"><col class="rt-col-base"><col class="rt-col-value"><col class="rt-col-actions">';
+    return '<div class="head"><h1>Serviços</h1></div>' +
+    '<div class="card rt-svc-card"><h2>Tabela de serviços avulsos</h2>' +
+    '<p class="muted small rt-svc-intro">O valor de cada serviço é <strong>horas estimadas × base hora</strong>. Categoria, nome, escopo, horas e base são editáveis direto na tabela: edite um campo e saia dele para salvar.</p>' +
+    selToolbar("services") +
+    '<div class="rt-table-wrap"><table class="table rt-svc-table"><colgroup>'+cols+'</colgroup><thead><tr>' + selHead("services") +
+    '<th>Categoria</th><th>Serviço</th><th class="num">Horas est.</th><th class="num">Base hora</th><th class="num">Valor calculado</th><th class="num"><span class="rt-sr">Ações</span></th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="'+(sel?7:6)+'" class="muted table-empty">Nenhum serviço. Crie o primeiro abaixo.</td></tr>') +
+    '</tbody></table></div></div>' +
+    '<div class="card"><h2>Novo serviço</h2><div class="rt-form-grid">' +
+    '<label class="rt-field"><span>Categoria</span><input id="rt-newsvc-cat" class="input" placeholder="Ex.: Edição"></label>' +
+    '<label class="rt-field rt-span2"><span>Nome do serviço</span><input id="rt-newsvc-name" class="input" placeholder="Ex.: Cobertura de casamento 6h"></label>' +
+    '<label class="rt-field"><span>Horas estimadas</span><input id="rt-newsvc-hours" class="input" inputmode="decimal" placeholder="4"></label>' +
+    '<label class="rt-field"><span>Base hora (R$)</span><input id="rt-newsvc-base" class="input" inputmode="decimal" value="60"></label>' +
+    '<label class="rt-field rt-span2"><span>Escopo incluso</span><input id="rt-newsvc-scope" class="input" placeholder="O que está incluído"></label>' +
+    '<div class="rt-field"><span>Valor calculado</span><div class="rt-svc-preview" id="rt-newsvc-calc">horas × base</div></div>' +
+    '</div><button type="button" class="btn btn-primary" data-rt-action="service-add">Adicionar serviço</button></div>';
+  }
+
+  function viewQuote() {
+    var opts = serviceList().map(function(sv,i){ return '<option value="'+i+'">'+esc(sv.name)+' — '+M.fmtMoney(svcCalc(sv))+' ('+numVal(sv.hours)+'h)</option>'; }).join("");
+    var lv = priceLevels();
+    return '<div class="head"><h1>Orçamento</h1></div>' +
+    '<div class="card"><h2>Montar proposta</h2><div class="rt-form-grid">' +
+    '<label class="rt-field rt-span2"><span>Cliente / projeto</span><input id="rt-quote-name" class="input" placeholder="Nome do cliente ou projeto"></label>' +
+    '<label class="rt-field rt-span2"><span>Serviço</span><select id="rt-quote-service" class="select">'+opts+'</select><span class="rt-hint">Da sua aba Serviços: valor calculado de horas estimadas × base hora.</span></label>' +
+    '<label class="rt-field"><span>Quantidade</span><input id="rt-quote-qty" class="input" inputmode="numeric" value="1"></label>' +
+    '<label class="rt-field"><span>Urgência (%)</span><input id="rt-quote-urgency" class="input" inputmode="numeric" value="0"><span class="rt-hint">Entrega em menos de 48h: sua regra é +30% a +50%.</span></label>' +
+    '<label class="rt-field"><span>Custos extras (R$)</span><input id="rt-quote-extras" class="input" inputmode="decimal" value="0"><span class="rt-hint">Deslocamento, alimentação, equipe.</span></label>' +
+    '<label class="rt-field"><span>Desconto (%)</span><input id="rt-quote-discount" class="input" inputmode="numeric" value="0"></label>' +
+    '<div class="rt-field rt-span2"><span>Adicionais da sua regra</span><span class="rt-checks"><label><input type="checkbox" id="rt-quote-revision"> Alteração extra +20%</label><label><input type="checkbox" id="rt-quote-raw"> Liberar brutos +40%</label></span><span class="rt-hint">Alimentação R$ 50/dia entra nos custos extras.</span></div>' +
+    '</div>' +
+    '<p id="rt-quote-result" class="muted">Escolha o serviço para ver o diagnóstico.</p>' +
+    '<button type="button" class="btn btn-primary" data-rt-action="quote-create">Criar projeto com este valor</button> <button type="button" class="btn" data-rt-action="quote-pdf">Exportar PDF</button>' +
+    (lv ? '<p class="muted small">Seu piso: '+M.fmtMoney(lv.piso)+'/h · saudável: '+M.fmtMoney(lv.saudavel)+'/h · ideal: '+M.fmtMoney(lv.ideal)+'/h</p>' : '<p class="muted small">Preencha Custos para o diagnóstico comparar com seu piso.</p>') +
+    '</div>';
+  }
+  window.__rtQuote = { services: serviceList, levels: priceLevels, setServices: function(list){ servicesCache = list; } };
+
+
+  function viewSummary() {
+    var d = data();
+    var list = window.TTLocal ? window.TTLocal.projects() : [];
+    var year = new Date().getFullYear();
+    var months = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+    var rows = months.map(function(label, m){
+      var secs = 0, active = {};
+      d.segments.forEach(function(sg){
+        var dt = new Date(sg.start);
+        if (dt.getFullYear() === year && dt.getMonth() === m) { secs += (new Date(sg.end)-dt)/1000; if (sg.project) active[sg.project.key] = true; }
+      });
+      var billed = list.reduce(function(acc,p){ return acc + (active[p.key] ? (M.chargedOf(d.state,p.key)||0) : 0); },0);
+      var cost = monthlyTotal();
+      var result = billed - cost;
+      var perHour = secs > 0 ? billed/(secs/3600) : null;
+      return '<tr><td class="name">'+label+'</td><td class="num">'+M.fmtHM(secs)+'</td><td class="num">'+M.fmtMoney(billed)+'</td><td class="num">'+M.fmtMoney(cost)+'</td><td class="num">'+M.fmtMoney(result)+'</td><td class="num">'+(perHour!=null?M.fmtMoney(perHour)+'/h':'—')+'</td></tr>';
+    }).join("");
+    var totalBilled = list.reduce(function(acc,p){ return acc + (M.chargedOf(d.state,p.key)||0); },0);
+    var totalSecs = d.segments.reduce(function(acc,sg){ return acc + (new Date(sg.end)-new Date(sg.start))/1000; },0);
+    return '<div class="head"><h1>Resumo '+year+'</h1></div>' +
+    '<div class="card"><h2>Ano até agora</h2>' +
+    '<div class="opt"><div class="opt-text"><div class="opt-title">Faturado em projetos</div><div class="opt-sub">Soma do quanto você cobrou nos projetos cadastrados.</div></div><div class="big-money">'+M.fmtMoney(totalBilled)+'</div></div>' +
+    '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo editando</div></div><div class="big-money">'+M.fmtHM(totalSecs)+'</div></div>' +
+    '<div class="opt"><div class="opt-text"><div class="opt-title">Sua hora média real</div><div class="opt-sub">Faturado ÷ tempo editado. Compare com piso, saudável e ideal em Custos.</div></div><div class="big-money">'+(totalSecs>0?M.fmtMoney(totalBilled/(totalSecs/3600))+'/h':'—')+'</div></div></div>' +
+    '<div class="card"><h2>Mês a mês</h2><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Faturado</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>'+rows+'</tbody></table>' +
+    '<p class="muted small">Faturado do mês soma o valor cobrado dos projetos com tempo editado naquele mês. Custo mensal é o total completo de Custos: operação, pró-labore e depreciação.</p></div>';
+  }
+
+
+  /* Planos: quantidades editáveis e persistidas (meta user|me|planQty).
+     Avulso equivalente sai dos valores calculados (horas × base) dos
+     serviços vigentes: visita = 3h × base do primeiro serviço de
+     Captação; vídeo = Reels simples; arte = Post estático. Se o serviço de referência for
+     excluído, usa o fallback documentado (visita R$ 180/3h, vídeo
+     R$ 150/2,5h, arte R$ 60/1h) e avisa na tela. */
+  var PLANS = [
+    {id:"presenca",name:"Plano Presença",focus:"Manter perfil ativo",qty:{visitas:1,videos:4,artes:4},factor:850/960},
+    {id:"autoridade",name:"Plano Autoridade",focus:"Crescimento e conversão",qty:{visitas:2,videos:8,artes:8},factor:1690/1980},
+    {id:"escala",name:"Plano Escala",focus:"Domínio e alta frequência",qty:{visitas:3,videos:12,artes:16},factor:2490/3000}
+  ];
+  function planQty() {
+    var saved = {};
+    try { saved = JSON.parse(settings().planQty || "{}"); } catch(e) {}
+    var out = {};
+    PLANS.forEach(function(pl){
+      var q = saved[pl.id] || {};
+      out[pl.id] = {
+        visitas: q.visitas != null ? Math.max(0,Number(q.visitas)||0) : pl.qty.visitas,
+        videos: q.videos != null ? Math.max(0,Number(q.videos)||0) : pl.qty.videos,
+        artes: q.artes != null ? Math.max(0,Number(q.artes)||0) : pl.qty.artes
+      };
+    });
+    return out;
+  }
+  function planRefs() {
+    var list = serviceList();
+    var cap = list.filter(function(sv){ return /capta/i.test(sv.cat||""); })[0];
+    var vid = list.filter(function(sv){ return sv.id === "reels-simples"; })[0];
+    var art = list.filter(function(sv){ return sv.id === "post-estatico"; })[0];
+    return {
+      visita: cap ? {value: 3*(Number(cap.base)||0), hours: 3} : {value: 180, hours: 3, fallback: true},
+      video: vid ? {value: svcCalc(vid), hours: Number(vid.hours)||0} : {value: 150, hours: 2.5, fallback: true},
+      arte: art ? {value: svcCalc(art), hours: Number(art.hours)||0} : {value: 60, hours: 1, fallback: true}
+    };
+  }
+  function planCalc(pl, q, refs) {
+    var avulso = q.visitas*refs.visita.value + q.videos*refs.video.value + q.artes*refs.arte.value;
+    var hours = q.visitas*refs.visita.hours + q.videos*refs.video.hours + q.artes*refs.arte.hours;
+    var mensal = avulso * pl.factor;
+    return {avulso: avulso, hours: hours, mensal: mensal,
+      discount: avulso > 0 ? (1-pl.factor)*100 : 0,
+      perHour: hours > 0 ? mensal/hours : 0};
+  }
+  function viewPlans() {
+    var cost = monthlyTotal();
+    var refs = planRefs();
+    var qtys = planQty();
+    var fallback = refs.visita.fallback || refs.video.fallback || refs.arte.fallback;
+    var rows = PLANS.map(function(pl){
+      var q = qtys[pl.id];
+      var c = planCalc(pl, q, refs);
+      var clients = cost > 0 && c.mensal > 0 ? Math.ceil(cost/c.mensal) : null;
+      function qtyField(field,label){
+        return '<label class="rt-field"><span>'+label+'</span><input class="input" inputmode="numeric" min="0" data-plan-id="'+pl.id+'" data-plan-qty="'+field+'" value="'+q[field]+'"></label>';
+      }
+      return '<div class="card" data-plan-card="'+pl.id+'" data-plan-factor="'+pl.factor+'"><h2>'+esc(pl.name)+'</h2><p class="muted">'+esc(pl.focus)+'</p>' +
+      '<div class="rt-form-grid rt-plan-qty">' + qtyField("visitas","Visitas de captação (3h)") + qtyField("videos","Vídeos editados") + qtyField("artes","Artes / carrosséis") + '</div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Mensalidade</div><div class="opt-sub">Avulso equivalente <span data-plan-out="avulso">'+M.fmtMoney(c.avulso)+'</span> · desconto de <span data-plan-out="discount">'+c.discount.toFixed(1).replace(".",",")+'%</span></div></div><div class="big-money"><span data-plan-out="mensal">'+M.fmtMoney(c.mensal)+'</span>/mês</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Hora líquida real</div><div class="opt-sub"><span data-plan-out="hours">'+numVal(Math.round(c.hours*100)/100)+'</span>h estimadas por mês</div></div><div class="big-money"><span data-plan-out="perHour">'+M.fmtMoney(c.perHour)+'</span>/h</div></div>' +
+      '<p class="muted small" data-plan-out="clients">' + (clients ? clients+' cliente(s) neste plano cobrem seu custo mensal completo de '+M.fmtMoney(cost)+'.' : 'Preencha Custos para saber quantos clientes cobrem seu mês.') + '</p></div>';
+    }).join("");
+    return '<div class="head"><h1>Planos recorrentes</h1></div>' + rows +
+    (fallback ? '<p class="muted small">Aviso: um serviço de referência dos planos foi excluído da aba Serviços, então o cálculo usa os valores de reserva (visita R$ 180, vídeo R$ 150, arte R$ 60).</p>' : '') +
+    '<p class="muted small">Quantidades editáveis: mensalidade, desconto e hora líquida recalculam a partir dos seus serviços. Fidelidade mínima de 3 meses. Entregas não acumulam para o mês seguinte.</p>';
+  }
+  window.__rtPlans = { plans: PLANS, qty: planQty, refs: planRefs, calc: planCalc };
+
+  /* --- opções ------------------------------------------------------------------- */
+
+  function viewOptions() {
+    var s = settings();
+    function sw(field, title, sub) {
+      var on = s[field] === true;
+      return (
+        '<div class="opt"><div class="opt-text"><div class="opt-title">' + esc(title) + '</div><div class="opt-sub">' + esc(sub) + "</div></div>" +
+        '<button type="button" class="switch' + (on ? " is-on" : "") + '" role="switch" aria-checked="' + on + '" data-action="setting-toggle" data-field="' + field + '"></button></div>'
+      );
+    }
+    var idleOptions = [2, 3, 5, 10, 15, 20, 30]
+      .map(function (n) {
+        return '<option value="' + n + '"' + (Number(s.idleMinutes) === n ? " selected" : "") + ">" + n + " min</option>";
+      })
+      .join("");
+    return (
+      '<div class="head"><h1>Configurações</h1></div>' +
+      '<div class="card"><h2>Ritmo de trabalho</h2>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo trabalhando</div><div class="opt-sub">Minutos de foco por ciclo. Padrão 45.</div></div>' +
+      '<span class="money rt-unit"><input class="input" inputmode="numeric" data-meta="user|me|workMinutes" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","workMinutes"))||45)) + '"><span>min</span></span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo de pausa</div><div class="opt-sub">Minutos de descanso entre ciclos. Padrão 15.</div></div>' +
+      '<span class="money rt-unit"><input class="input" inputmode="numeric" data-meta="user|me|breakMinutes" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","breakMinutes"))||15)) + '"><span>min</span></span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Horas de trabalho por dia</div><div class="opt-sub">Sua jornada diária, para comparar com o tempo real no programa.</div></div>' +
+      '<span class="money rt-unit"><input class="input" inputmode="decimal" data-meta="user|me|dailyHours" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","dailyHours"))||8)) + '"><span>h</span></span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo real no programa hoje</div><div class="opt-sub" id="rt-today-actual">Calculando…</div></div></div></div>' +
+      '<div class="card"><h2>Aparência</h2>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Tema</div><div class="opt-sub">Claro, escuro vantablack ou automático pelo sistema.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-light">Claro</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-dark">Escuro</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-auto">Automático</button></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Idioma</div><div class="opt-sub">Português, inglês ou espanhol.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-pt">Português</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
+      '<div class="card"><h2>Atualização</h2>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.2.0. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
+      '<div class="card"><h2>Seus dados</h2>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Baixar meus dados</div><div class="opt-sub">Uma cópia de tudo o que está neste computador. A planilha abre no Excel ou no Google Planilhas.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-action="download-csv">Planilha (.csv)</button><button type="button" class="btn btn-sm" data-action="download-json">Arquivo completo (.json)</button></div></div>'
+    );
+  }
+
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+      link.remove();
+    }, 1000);
+  }
+
+  function csv() {
+    var d = data();
+    var cell = function (v) {
+      var t = String(v == null ? "" : v);
+      return /[";\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    var lines = [["Data", "Início", "Fim", "Minutos", "Projeto", "Vídeo", "Sequência aberta", "Etapa", "Como a etapa foi definida", "Onde"].join(";")];
+    var BY = { auto: "automático", manual: "escolhida", plugin: "plugin", hand: "ajustada à mão" };
+    var WHERE = { premiere: "Premiere", "after-effects": "After Effects", outside: "fora do Premiere" };
+    d.segments.forEach(function (s) {
+      var stg = M.STAGE_BY_ID[s.stage];
+      lines.push(
+        [
+          fmtShortDay.format(new Date(s.s0)) + "/" + new Date(s.s0).getFullYear(),
+          hhmm(s.s0),
+          hhmm(s.s1),
+          String(Math.round(((s.s1 - s.s0) / 60000) * 10) / 10).replace(".", ","),
+          projectName(d, s.project ? s.project.key : ""),
+          videoName(d, s.video ? s.video.key : ""),
+          s.open ? s.open.name : "",
+          stg ? stg.label : "",
+          BY[s.stageBy] || "",
+          WHERE[s.where] || "",
+        ]
+          .map(cell)
+          .join(";"),
+      );
+    });
+    return "﻿" + lines.join("\r\n");
+  }
+
+  /* --- eventos ------------------------------------------------------------------- */
+
+  var view = document.getElementById("view");
+
+  view.addEventListener("click", function (e) {
+    if (S.justDragged) return;
+    var el = e.target.closest("[data-action]");
+    if (!el || el.disabled) return;
+    var action = el.getAttribute("data-action");
+    var d = data();
+    var r = route();
+    var sel = S.sel ? findItem(d, S.sel) : null;
+
+    if (action === "go") return go(el.getAttribute("data-href"));
+    if (action === "range-toggle") {
+      S.rangeOpen = !S.rangeOpen;
+      if (S.rangeOpen) S.period = "custom";
+      saveMonth();
+      return render(true);
+    }
+    if (action === "range-close") {
+      S.rangeOpen = false;
+      return render(true);
+    }
+    if (action === "period") {
+      S.rangeOpen = false;
+      S.period = el.getAttribute("data-value");
+      saveMonth();
+      return render(true);
+    }
+    if (action === "month-step" || action === "cal-step") {
+      // Setas do filtro e do calendário fazem a mesma coisa: vão para o mês ao lado e filtram por ele.
+      var base = S.period === "month" || action === "month-step" ? currentMonth() : calendarMonth(periodRange(S.period, data()));
+      var next = shiftMonth(base, Number(el.getAttribute("data-step")));
+      if (next.y > new Date().getFullYear() || (next.y === new Date().getFullYear() && next.m > new Date().getMonth())) return;
+      S.month = next;
+      S.period = "month";
+      S.rangeOpen = false;
+      saveMonth();
+      return render(true);
+    }
+    if (action === "status") return postMeta("project", r.key, "status", el.getAttribute("data-value"), "Status salvo");
+    if (action === "block") {
+      S.sel = S.sel === el.getAttribute("data-id") ? null : el.getAttribute("data-id");
+      S.armed = null;
+      return render(true);
+    }
+    if (action === "setting-toggle") {
+      var field = el.getAttribute("data-field");
+      return postMeta("user", "me", field, !(settings()[field] === true), "Opção salva");
+    }
+    if (action === "download-csv") return download("time-tracker.csv", csv(), "text/csv;charset=utf-8");
+    if (action === "download-json") {
+      var data = window.TTLocal && window.TTLocal.exportData ? window.TTLocal.exportData() : { records: S.records };
+      return download("realtracker-backup.json", JSON.stringify(Object.assign({ schema: M.SCHEMA, exportedAt: new Date().toISOString() }, data), null, 1), "application/json");
+    }
+    if (action === "sel-cancel") {
+      S.selRange = null;
+      return render(true);
+    }
+    if (action === "sel-idle" || action === "sel-stage") {
+      var sr = S.selRange;
+      S.selRange = null;
+      if (!sr) return;
+      var rsel = action === "sel-idle" ? M.toIdle(d.segments, sr.from, sr.to) : M.retag(d.segments, sr.from, sr.to, { stage: el.getAttribute("data-stage") }, "edit");
+      if (!rsel) {
+        render(true);
+        return toast("Não há tempo contado nesse intervalo.", true);
+      }
+      return post([rsel], action === "sel-idle" ? "Marcado como parado" : "Etapa trocada");
+    }
+    if (action === "range-idle") {
+      var ds0 = M.dayFromKey(r.day);
+      var f0 = parseHHMM(document.getElementById("rg-from").value, ds0);
+      var t0 = parseHHMM(document.getElementById("rg-to").value, ds0);
+      if (!(t0 > f0)) return toast("Confira os horários (ex.: 17:30 e 17:40).", true);
+      var ri = M.toIdle(d.segments, f0, t0);
+      if (!ri) return toast("Não há tempo contado nesse intervalo.", true);
+      return post([ri], "Marcado como parado");
+    }
+    if (action === "range-retag") {
+      var dayStart = M.dayFromKey(r.day);
+      var from = parseHHMM(document.getElementById("rg-from").value, dayStart);
+      var to = parseHHMM(document.getElementById("rg-to").value, dayStart);
+      if (!(to > from)) return toast("Confira os horários (ex.: 14:00 e 15:30).", true);
+      var rec = M.retag(d.segments, from, to, { stage: document.getElementById("rg-stage").value }, "edit");
+      if (!rec) return toast("Não há tempo nesse intervalo.", true);
+      return post([rec], "Etapa trocada");
+    }
+    if (!sel) return;
+    if (action === "ed-stage") {
+      var rs = sel.parts ? M.editGroup(sel, { stage: el.getAttribute("data-stage") }) : M.editOne(sel, { stage: el.getAttribute("data-stage") });
+      if (rs) post([rs], "Etapa trocada");
+      return;
+    }
+    if (action === "ed-time") {
+      var ds = M.startOfDay(sel.s0);
+      var a = parseHHMM(document.getElementById("ed-start").value, ds);
+      var b = sel.live ? sel.s1 : parseHHMM(document.getElementById("ed-end").value, M.startOfDay(sel.s1));
+      if (!(b > a)) return toast("Confira os horários.", true);
+      if (b > Date.now()) return toast("O fim não pode ficar no futuro.", true);
+      var times = sel.live ? { start: M.iso(a) } : { start: M.iso(a), end: M.iso(b) };
+      var rt = sel.parts ? M.editGroup(sel, times) : M.editOne(sel, times);
+      if (rt) post([rt], "Horário salvo");
+      return;
+    }
+    if (action === "ed-split") {
+      var at = parseHHMM(document.getElementById("ed-split").value, M.startOfDay(sel.s0));
+      var sp = M.splitOne(sel, at);
+      if (!sp) return toast("Escolha um horário dentro do trecho.", true);
+      S.sel = sp.segments[0].id;
+      return post([sp], "Trecho dividido");
+    }
+    if (action === "ed-delete") {
+      if (S.armed !== sel.id) {
+        S.armed = sel.id;
+        return render(true);
+      }
+      S.armed = null;
+      S.sel = null;
+      return post([sel.parts ? M.removeGroup(sel) : M.removeOne(sel)], "Trecho apagado");
+    }
+    if (action === "ed-idle-work") {
+      S.sel = null;
+      return post([sel.parts ? M.idleGroupToWork(sel) : M.idleToWork(sel)], "Contado como trabalho");
+    }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (S.rangeOpen && !e.target.closest(".seg-range")) {
+      S.rangeOpen = false;
+      render(true);
+    }
+    if (S.selRange && !S.justDragged && !e.target.closest(".tl-pop")) {
+      S.selRange = null;
+      render(true);
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && (S.rangeOpen || S.selRange)) {
+      S.rangeOpen = false;
+      S.selRange = null;
+      render(true);
+    }
+  });
+
+  // Arrastar na linha do dia marca um intervalo (de minuto em minuto). Um clique sem arrastar
+  // continua selecionando o bloco.
+  var drag = null;
+  view.addEventListener("mousedown", function (e) {
+    var tl = e.target.closest && e.target.closest("[data-tl]");
+    if (!tl || !S.tl || e.button !== 0) return;
+    var rect = tl.getBoundingClientRect();
+    drag = { rect: rect, x0: e.clientX, moved: false, el: tl };
+    e.preventDefault();
+  });
+  function timeAt(x) {
+    var f = Math.max(0, Math.min(1, (x - drag.rect.left) / drag.rect.width));
+    var t = S.tl.a + f * (S.tl.b - S.tl.a);
+    t = Math.round(t / 60000) * 60000;
+    return Math.min(t, Date.now());
+  }
+  document.addEventListener("mousemove", function (e) {
+    if (!drag) return;
+    if (!drag.moved && Math.abs(e.clientX - drag.x0) < 5) return;
+    drag.moved = true;
+    var t0 = timeAt(drag.x0);
+    var t1 = timeAt(e.clientX);
+    var from = Math.min(t0, t1);
+    var to = Math.max(t0, t1);
+    // Desenha a seleção direto no elemento (sem redesenhar a página enquanto arrasta).
+    var sel = drag.el.querySelector(".tl-sel");
+    if (!sel) {
+      sel = document.createElement("span");
+      sel.className = "tl-sel";
+      drag.el.appendChild(sel);
+    }
+    sel.style.left = tlPos(from);
+    sel.style.width = "calc(" + tlPos(to) + " - " + tlPos(from) + ")";
+    sel.setAttribute("data-label", hhmm(from) + " – " + hhmm(to));
+    drag.from = from;
+    drag.to = to;
+  });
+  document.addEventListener("mouseup", function () {
+    if (!drag) return;
+    var dd = drag;
+    drag = null;
+    if (!dd.moved || !(dd.to - dd.from >= 60000)) return;
+    S.justDragged = true;
+    setTimeout(function () {
+      S.justDragged = false;
+    }, 0);
+    S.sel = null;
+    S.armed = null;
+    S.selRange = { from: dd.from, to: dd.to };
+    render(true);
+  });
+
+  view.addEventListener("change", function (e) {
+    var el = e.target;
+    var metaSpec = el.getAttribute("data-meta");
+    if (metaSpec) {
+      var parts = metaSpec.split("|");
+      var value = parseMoney(el.value);
+      if (Number.isNaN(value)) {
+        toast("Use só números, como 150 ou 1.200,50.", true);
+        return;
+      }
+      return postMeta(parts[0], parts.slice(1, -1).join("|"), parts[parts.length - 1], value, value == null ? "Valor apagado" : "Valor salvo");
+    }
+    var action = el.getAttribute("data-action");
+    if (action === "setting-select") {
+      return postMeta("user", "me", el.getAttribute("data-field"), Number(el.value), "Opção salva");
+    }
+    if (action === "day-pick" && el.value) return go("#/dia/" + el.value);
+    if (action === "range" && el.value) {
+      S.range = S.range || {};
+      S.range[el.getAttribute("data-field")] = el.value;
+      try {
+        localStorage.setItem("tt.range", JSON.stringify(S.range));
+      } catch (err) {}
+      return render(true);
+    }
+    if (action === "ed-move") {
+      var d = data();
+      var sel = S.sel ? findItem(d, S.sel) : null;
+      if (!sel) return;
+      var vk = el.value;
+      var mv = { video: { key: vk, name: videoName(d, vk) } };
+      var rec = sel.parts ? M.editGroup(sel, mv) : M.editOne(sel, mv);
+      if (rec) post([rec], "Movido para " + videoName(d, vk));
+    }
+  });
+
+  var undoBtn = document.getElementById("undo-btn");
+  if (undoBtn) undoBtn.addEventListener("click", undo);
+  document.addEventListener("keydown", function (e) {
+    // Cmd+Z / Ctrl+Z desfaz (fora de campos de texto, onde o atalho é do próprio campo).
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === "z" || e.key === "Z") && !busyTyping()) {
+      e.preventDefault();
+      undo();
+    }
+  });
+
+  view.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target.matches("input[data-meta]")) e.target.blur();
+  });
+
+  /* --- desenho -------------------------------------------------------------------- */
+
+  function busyTyping() {
+    var a = document.activeElement;
+    return a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA");
+  }
+
+  function render(force) {
+    renderUndo();
+    if (!force && busyTyping()) return;
+    var r = route();
+    document.querySelectorAll("[data-nav]").forEach(function (a) {
+      var n = a.getAttribute("data-nav");
+      a.classList.toggle("is-on", n === r.name || (n === "overview" && r.name === "project"));
+    });
+    if (S.unauthorized) {
+      view.innerHTML =
+        '<div class="gone"><h1>RealTracker</h1><p>Não foi possível carregar seus dados locais.</p></div>';
+      return;
+    }
+    if (!S.resolved) {
+      view.innerHTML = S.offline
+        ? '<div class="gone"><h1>Dados indisponíveis</h1><p>Feche e abra o RealTracker e tente novamente.</p></div>'
+        : '<p class="loading">Carregando…</p>';
+      return;
+    }
+    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans") && !force) return;
+    var html;
+    if (r.name === "projects") html = viewProjects();
+    else if (r.name === "costs") html = viewCosts();
+    else if (r.name === "equipment") html = viewEquipment();
+    else if (r.name === "quote") html = viewQuote();
+    else if (r.name === "services") html = viewServices();
+    else if (r.name === "summary") html = viewSummary();
+    else if (r.name === "plans") html = viewPlans();
+    else if (r.name === "project") html = viewProject(r);
+    else if (r.name === "day") html = viewDay(r);
+    else if (r.name === "options") html = viewOptions();
+    else html = viewOverview();
+    var y = window.scrollY;
+    view.innerHTML = html;
+    window.scrollTo(0, y);
+    S.lastRender = Date.now();
+    layoutTimeline();
+    if (r.name === "project" && r.q.focus === "cobrado" && force) {
+      var input = document.getElementById("charged-input");
+      if (input) {
+        input.scrollIntoView({ block: "center" });
+        input.focus();
+      }
+    }
+  }
+
+  /* --- início e atualização ----------------------------------------------------------- */
+
+  Promise.all([loadRecords(), loadLive()])
+    .catch(function () {})
+    .then(function () {
+      render(true);
+    });
+
+  // Ao vivo: topo a cada 2 s; números da tela a cada 10 s (sem atrapalhar quem está digitando).
+  setInterval(function () {
+    loadLive()
+      .then(function () {
+        if (Date.now() - S.lastRender > 10000) render(false);
+      })
+      .catch(function () {
+        renderLive();
+      });
+  }, 2000);
+  setInterval(function () {
+    loadRecords()
+      .then(function () {
+        render(false);
+      })
+      .catch(function () {});
+  }, 30000);
+})();
