@@ -1875,47 +1875,64 @@
       return e.kind === "delivery" && (from == null || e.at >= from) && (to == null || e.at < to);
     }).length;
     var units = Object.keys(active).length + deliveries;
+    // Tempo fora do programa (idle já registrado por projeto, pausa
+    // automática fora do Premiere): somado no período, valor perdido pelo
+    // valor da hora calculado, total editando + fora com a proporção.
+    var idleSecs = 0;
+    (d.idles || []).forEach(function (i) {
+      if (from != null && i.s0 < from) return;
+      if (to != null && i.s0 >= to) return;
+      idleSecs += Math.max(0, (i.s1 - i.s0) / 1000);
+    });
+    var rate = computedRate();
+    var totalSecs = secs + idleSecs;
     return { secs: secs, faturado: faturado, previsto: previsto,
       previsao: faturado + previsto, units: units,
       tempoMedio: units > 0 ? secs / units : null,
-      horaMedia: secs > 0 ? faturado / (secs / 3600) : null };
+      horaMedia: secs > 0 ? faturado / (secs / 3600) : null,
+      idleSecs: idleSecs, totalSecs: totalSecs,
+      idlePct: totalSecs > 0 ? idleSecs / totalSecs * 100 : null,
+      perdido: rate != null ? idleSecs / 3600 * rate : null, rate: rate };
   }
   function summaryPie(c) {
+    // Pizza em anel (donut) com respiro entre fatias, cores Delmut como
+    // acento sobre vantablack: vermelho faturado, azul previsto, cinza tempo.
     var parts = [
-      { label: "Faturado", value: c.faturado, display: M.fmtMoney(c.faturado), color: "#FB3640" },
-      { label: "Previsto", value: c.previsto, display: M.fmtMoney(c.previsto), color: "#2E6DA4" },
+      { label: "Faturado", value: c.faturado, display: M.fmtMoney(c.faturado), color: "#FB3640", deep: "#7A1220" },
+      { label: "Previsto", value: c.previsto, display: M.fmtMoney(c.previsto), color: "#3B82C4", deep: "#173F63" },
       { label: "Tempo médio editando", value: c.tempoMedio != null ? c.tempoMedio / 3600 : 0,
-        display: c.tempoMedio != null ? M.fmtHM(c.tempoMedio) : "—", color: "#8A8A93" }
+        display: c.tempoMedio != null ? M.fmtHM(c.tempoMedio) : "—", color: "#5A5A63", deep: "#26262B" }
     ];
     var total = parts.reduce(function (a, x) { return a + x.value; }, 0);
-    var cx = 110, cy = 110, r = 100, ang = -Math.PI / 2, paths = "";
+    var cx = 110, cy = 106, r = 86, circ = 2 * Math.PI * r, gap = 5, offset = circ * 0.25, arcs = "", depth = "";
     if (total > 0) {
       parts.forEach(function (x) {
         if (x.value <= 0) return;
-        var sweep = x.value / total * Math.PI * 2;
-        if (sweep >= Math.PI * 2 - 0.0001) {
-          paths += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + x.color + '"><title>' + esc(x.label) + ": " + esc(x.display) + "</title></circle>";
-        } else {
-          var x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang);
-          var x2 = cx + r * Math.cos(ang + sweep), y2 = cy + r * Math.sin(ang + sweep);
-          paths += '<path d="M' + cx + " " + cy + " L" + x1.toFixed(1) + " " + y1.toFixed(1) +
-            " A" + r + " " + r + " 0 " + (sweep > Math.PI ? 1 : 0) + " 1 " + x2.toFixed(1) + " " + y2.toFixed(1) +
-            ' Z" fill="' + x.color + '" stroke="var(--background,#050505)" stroke-width="3"><title>' +
-            esc(x.label) + ": " + esc(x.display) + "</title></path>";
-        }
-        ang += sweep;
+        var len = Math.max(0, x.value / total * circ - gap);
+        var cap = len > 40 ? "round" : "butt";
+        // Profundidade 3D leve: mesma fatia deslocada pra baixo em tom
+        // escuro da cor, atrás da fatia principal (extrusão), sem poluir.
+        depth += '<circle cx="' + cx + '" cy="' + (cy + 9) + '" r="' + r + '" fill="none" stroke="' + x.deep +
+          '" stroke-width="34" stroke-linecap="' + cap + '" stroke-dasharray="' + len.toFixed(1) + " " + (circ - len).toFixed(1) +
+          '" stroke-dashoffset="' + offset.toFixed(1) + '"/>';
+        arcs += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + x.color +
+          '" stroke-width="34" stroke-linecap="' + cap + '" stroke-dasharray="' + len.toFixed(1) + " " + (circ - len).toFixed(1) +
+          '" stroke-dashoffset="' + offset.toFixed(1) + '"><title>' + esc(x.label) + ": " + esc(x.display) + "</title></circle>";
+        offset -= x.value / total * circ;
       });
     } else {
-      paths = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="var(--border-soft,#2a2a2e)" stroke-width="2"/>';
+      arcs = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="var(--border-soft,#2a2a2e)" stroke-width="34"/>';
     }
+    var center = '<text x="' + cx + '" y="' + (cy - 8) + '" text-anchor="middle" class="rt-pie-center-label">PREVISÃO</text>' +
+      '<text x="' + cx + '" y="' + (cy + 22) + '" text-anchor="middle" class="rt-pie-center-value">' + esc(M.fmtMoney(c.previsao)) + "</text>";
     var legend = parts.map(function (x) {
       var pct = total > 0 ? Math.round(x.value / total * 100) : 0;
       return '<div class="rt-pie-legend-row"><span class="rt-pie-dot" style="background:' + x.color + '"></span>' +
-        "<span>" + esc(x.label) + '</span><span class="spacer"></span><strong>' + esc(x.display) + "</strong>" +
-        '<span class="muted">' + pct + "%</span></div>";
+        '<span class="rt-pie-legend-label">' + esc(x.label) + '</span><span class="spacer"></span><strong>' + esc(x.display) + "</strong>" +
+        '<span class="rt-pie-pct">' + pct + "%</span></div>";
     }).join("");
     return '<div class="rt-pie-wrap"><svg class="rt-pie" viewBox="0 0 220 220" role="img" aria-label="Gráfico Faturado, Previsto e Tempo médio editando">' +
-      paths + '</svg><div class="rt-pie-legend">' + legend + "</div></div>";
+      depth + arcs + center + '</svg><div class="rt-pie-legend">' + legend + "</div></div>";
   }
   function viewSummary() {
     var year = new Date().getFullYear();
@@ -1935,20 +1952,28 @@
       stat("Tempo editado", M.fmtHM(c.secs), r.label) +
       stat("Valor da hora média", c.horaMedia != null ? M.fmtMoney(c.horaMedia) + "/h" : "—", "faturado ÷ tempo editado") +
       "</div>";
+    var idleStats = '<div class="rt-stats rt-stats-4">' +
+      stat("Tempo fora do programa", M.fmtHM(c.idleSecs), "parado fora do Premiere " + r.label) +
+      stat("Valor perdido", c.perdido != null ? M.fmtMoney(c.perdido) : "—", c.rate != null ? "tempo parado × " + M.fmtMoney(c.rate) + "/h" : "cadastre seus custos pra calcular") +
+      stat("Tempo total", M.fmtHM(c.totalSecs), "editando + fora do programa") +
+      stat("Fora do programa", c.idlePct != null ? Math.round(c.idlePct) + "%" : "—", "do tempo total " + r.label) +
+      "</div>";
     var months = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
     var rows = months.map(function (label, m) {
       var mc = summaryCalc(new Date(year, m, 1).getTime(), new Date(year, m + 1, 1).getTime());
       var cost = monthlyTotal();
       return '<tr><td class="name">' + label + '</td><td class="num">' + M.fmtHM(mc.secs) +
+        '</td><td class="num">' + M.fmtHM(mc.idleSecs) +
+        '</td><td class="num">' + (mc.perdido != null ? M.fmtMoney(mc.perdido) : "—") +
         '</td><td class="num">' + M.fmtMoney(mc.faturado) + '</td><td class="num">' + M.fmtMoney(mc.previsto) +
         '</td><td class="num">' + M.fmtMoney(cost) + '</td><td class="num">' + M.fmtMoney(mc.faturado - cost) +
         '</td><td class="num">' + (mc.horaMedia != null ? M.fmtMoney(mc.horaMedia) + "/h" : "—") + "</td></tr>";
     }).join("");
     return '<div class="head"><h1>Resumo anual</h1><span class="spacer"></span>' + filter + "</div>" +
-      stats +
+      stats + idleStats +
       '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
       '<p class="muted small">Faturado é só o recebido: projeto marcado Pago e mensalidade/extras de cliente fixo de mês já vencido. Projeto A receber e mensalidade ainda não vencida entram como previsto. Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
-      '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Fora do programa</th><th class="num">Perdido</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
       '<p class="muted small">Resultado é faturado menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Previsto não entra no resultado até ser recebido.</p></div>';
   }
 
