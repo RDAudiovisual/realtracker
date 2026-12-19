@@ -15,6 +15,77 @@
   var clockEl = document.getElementById("rt-clock");
   var liveText = document.getElementById("live-text");
 
+  // 0.3.2.1: seletores próprios da barra do topo. O <select> nativo fica
+  // escondido só como estado; quem aparece é botão+menu no visual do app,
+  // sem o menu nativo do sistema (Back/Reload).
+  function rtDropdown(sel) {
+    if (!sel || sel.dataset.rtDd) return;
+    sel.dataset.rtDd = "1";
+    sel.classList.add("rt-dd-native");
+    sel.setAttribute("aria-hidden", "true");
+    sel.tabIndex = -1;
+    var wrap = document.createElement("span");
+    wrap.className = "rt-dd";
+    wrap.dataset.for = sel.id;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rt-dd-btn";
+    btn.id = sel.id + "-dd";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", sel.getAttribute("aria-label") || "Selecionar");
+    var label = document.createElement("span");
+    label.className = "rt-dd-label";
+    var caret = document.createElement("span");
+    caret.className = "rt-dd-caret"; caret.textContent = "▾";
+    btn.appendChild(label); btn.appendChild(caret);
+    var menu = document.createElement("div");
+    menu.className = "rt-dd-menu"; menu.setAttribute("role", "listbox"); menu.hidden = true;
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(btn); wrap.appendChild(menu); wrap.appendChild(sel);
+    function sync() {
+      var opt = sel.options[sel.selectedIndex];
+      label.textContent = opt ? opt.textContent : "";
+      btn.title = label.textContent;
+      btn.disabled = sel.disabled;
+    }
+    function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); }
+    function open() {
+      document.querySelectorAll(".rt-dd-menu").forEach(function(m){ m.hidden = true; });
+      menu.innerHTML = "";
+      Array.prototype.forEach.call(sel.options, function(o){
+        var item = document.createElement("button");
+        item.type = "button"; item.className = "rt-dd-item" + (o.value === sel.value ? " is-on" : "");
+        item.textContent = o.textContent; item.dataset.value = o.value;
+        item.setAttribute("role", "option");
+        item.addEventListener("click", function(){
+          close();
+          if (sel.value !== o.value) {
+            sel.value = o.value;
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          sync();
+        });
+        menu.appendChild(item);
+      });
+      menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+    }
+    btn.addEventListener("click", function(e){
+      e.stopPropagation();
+      if (btn.disabled) return;
+      if (menu.hidden) open(); else close();
+    });
+    document.addEventListener("click", function(e){ if (!wrap.contains(e.target)) close(); });
+    document.addEventListener("keydown", function(e){ if (e.key === "Escape") close(); });
+    new MutationObserver(sync).observe(sel, { childList: true, attributes: true, attributeFilter: ["disabled"] });
+    sel.addEventListener("change", sync);
+    setInterval(sync, 600);
+    sync();
+  }
+  rtDropdown(destinationEl); rtDropdown(project); rtDropdown(stage);
+  // Sem menu nativo do webview (Back/Reload) ao clicar com botão direito.
+  document.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+
   var stageMode = null;
   function setStageOptions(isClient, keep) {
     var mode = isClient ? "client" : "project";
