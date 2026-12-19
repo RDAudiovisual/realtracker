@@ -15,75 +15,7 @@
   var clockEl = document.getElementById("rt-clock");
   var liveText = document.getElementById("live-text");
 
-  // 0.3.2.1: seletores próprios da barra do topo. O <select> nativo fica
-  // escondido só como estado; quem aparece é botão+menu no visual do app,
-  // sem o menu nativo do sistema (Back/Reload).
-  function rtDropdown(sel) {
-    if (!sel || sel.dataset.rtDd) return;
-    sel.dataset.rtDd = "1";
-    sel.classList.add("rt-dd-native");
-    sel.setAttribute("aria-hidden", "true");
-    sel.tabIndex = -1;
-    var wrap = document.createElement("span");
-    wrap.className = "rt-dd";
-    wrap.dataset.for = sel.id;
-    var btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "rt-dd-btn";
-    btn.id = sel.id + "-dd";
-    btn.setAttribute("aria-haspopup", "listbox");
-    btn.setAttribute("aria-expanded", "false");
-    btn.setAttribute("aria-label", sel.getAttribute("aria-label") || "Selecionar");
-    var label = document.createElement("span");
-    label.className = "rt-dd-label";
-    var caret = document.createElement("span");
-    caret.className = "rt-dd-caret"; caret.textContent = "▾";
-    btn.appendChild(label); btn.appendChild(caret);
-    var menu = document.createElement("div");
-    menu.className = "rt-dd-menu"; menu.setAttribute("role", "listbox"); menu.hidden = true;
-    sel.parentNode.insertBefore(wrap, sel);
-    wrap.appendChild(btn); wrap.appendChild(menu); wrap.appendChild(sel);
-    function sync() {
-      var opt = sel.options[sel.selectedIndex];
-      label.textContent = opt ? opt.textContent : "";
-      btn.title = label.textContent;
-      btn.disabled = sel.disabled;
-    }
-    function close() { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); }
-    function open() {
-      document.querySelectorAll(".rt-dd-menu").forEach(function(m){ m.hidden = true; });
-      menu.innerHTML = "";
-      Array.prototype.forEach.call(sel.options, function(o){
-        var item = document.createElement("button");
-        item.type = "button"; item.className = "rt-dd-item" + (o.value === sel.value ? " is-on" : "");
-        item.textContent = o.textContent; item.dataset.value = o.value;
-        item.setAttribute("role", "option");
-        item.addEventListener("click", function(){
-          close();
-          if (sel.value !== o.value) {
-            sel.value = o.value;
-            sel.dispatchEvent(new Event("change", { bubbles: true }));
-          }
-          sync();
-        });
-        menu.appendChild(item);
-      });
-      menu.hidden = false; btn.setAttribute("aria-expanded", "true");
-    }
-    btn.addEventListener("click", function(e){
-      e.stopPropagation();
-      if (btn.disabled) return;
-      if (menu.hidden) open(); else close();
-    });
-    document.addEventListener("click", function(e){ if (!wrap.contains(e.target)) close(); });
-    document.addEventListener("keydown", function(e){ if (e.key === "Escape") close(); });
-    new MutationObserver(sync).observe(sel, { childList: true, attributes: true, attributeFilter: ["disabled"] });
-    sel.addEventListener("change", sync);
-    setInterval(sync, 600);
-    sync();
-  }
-  rtDropdown(destinationEl); rtDropdown(project); rtDropdown(stage);
-  // Sem menu nativo do webview (Back/Reload) ao clicar com botão direito.
+  // 0.3.2.2: seletores nativos estilizados, como no começo (simples e com busca/teclado).
   document.addEventListener("contextmenu", function(e){ e.preventDefault(); });
 
   var stageMode = null;
@@ -485,61 +417,37 @@
     if (document.getElementById("rt-project-modal")) return;
     var live = L.live();
     var timer = live.localTimer;
-    var mode = timer.active && timer.project && String(timer.project.key).indexOf("client:") === 0
-      ? "client" : destination();
+    var mode = timer.active && timer.project
+      ? (String(timer.project.key).indexOf("client:") === 0 ? "client" : "project")
+      : (String(project.value).indexOf("client:") === 0 ? "client" : destination());
     if (destinationEl) {
       if (destinationEl.value !== mode) destinationEl.value = mode;
-      destinationEl.disabled = timer.active;
+      destinationEl.disabled = true;
     }
     var keep = project.value;
     var ps = L.projects();
     var clients = L.fixedClients().filter(function(c){ return c.status !== "encerrado"; });
-    var sig = mode + "|" + (timer.active ? timer.project.key : "") + "|" +
-      (mode === "client"
-        ? clients.map(function(c){ return c.id + ":" + c.name + ":" + c.status; }).join(",")
-        : ps.map(function(p){ return p.key + ":" + p.name + ":" + (p.status || "") + ":" + (p.clientKey || ""); }).join(","));
+    var sig = (timer.active ? timer.project.key : "") + "|" +
+      clients.map(function(c){ return c.id + ":" + c.name + ":" + c.status; }).join(",") + "|" +
+      ps.map(function(p){ return p.key + ":" + p.name + ":" + (p.status || "") + ":" + (p.clientKey || ""); }).join(",");
     if (sig !== optionsSig) {
       optionsSig = sig;
       project.innerHTML = "";
-      if (mode === "client") {
-        if (!clients.length) {
-          var empty = document.createElement("option");
-          empty.value = ""; empty.textContent = "Nenhum cliente fixo";
-          project.appendChild(empty);
-        }
-        clients.forEach(function(c){
-          var o = document.createElement("option");
-          o.value = "client:" + c.id;
-          o.textContent = c.name + (c.status === "pausado" ? " · pausado" : "");
-          project.appendChild(o);
-        });
-      } else {
-        if (!ps.length) {
-          var emptyP = document.createElement("option");
-          emptyP.value = ""; emptyP.textContent = "Escolha projeto";
-          project.appendChild(emptyP);
-        }
-        ps.forEach(function(p){
-          var o = document.createElement("option");
-          o.value = p.key;
-          o.textContent = p.name + (p.status === "completed" ? " · concluído" : "");
-          project.appendChild(o);
-        });
-        var add = document.createElement("option");
-        add.value = "__new";
-        add.textContent = "＋ Novo projeto…";
-        project.appendChild(add);
-      }
+      var gP = document.createElement("optgroup"); gP.label = "Projetos avulsos";
+      if (!ps.length) { var e1=document.createElement("option"); e1.value=""; e1.textContent="Escolha projeto"; gP.appendChild(e1); }
+      ps.forEach(function(p){ var o=document.createElement("option"); o.value=p.key; o.textContent=p.name+(p.status==="completed"?" · concluído":""); gP.appendChild(o); });
+      var add=document.createElement("option"); add.value="__new"; add.textContent="＋ Novo projeto…"; gP.appendChild(add);
+      project.appendChild(gP);
+      var gC = document.createElement("optgroup"); gC.label = "Clientes fixos";
+      if (!clients.length) { var e2=document.createElement("option"); e2.value="__noclient"; e2.textContent="Nenhum cliente fixo"; gC.appendChild(e2); }
+      clients.forEach(function(c){ var o=document.createElement("option"); o.value="client:"+c.id; o.textContent=c.name+(c.status==="pausado"?" · pausado":""); gC.appendChild(o); });
+      project.appendChild(gC);
       if (timer.active && timer.project &&
           !Array.prototype.some.call(project.options, function(o){ return o.value === timer.project.key; })) {
-        var cur = document.createElement("option");
-        cur.value = timer.project.key;
-        cur.textContent = timer.project.name;
-        project.insertBefore(cur, project.firstChild);
+        var cur=document.createElement("option"); cur.value=timer.project.key; cur.textContent=timer.project.name; gP.insertBefore(cur,gP.firstChild);
       }
-      if (keep && Array.prototype.some.call(project.options, function(o){ return o.value === keep; })) {
-        project.value = keep;
-      }
+      if (keep && Array.prototype.some.call(project.options, function(o){ return o.value === keep; })) project.value = keep;
+      else if (destination()==="client" && clients.length) project.value = "client:"+clients[0].id;
     }
     if (timer.active && timer.project) {
       project.value = timer.project.key;
@@ -550,17 +458,14 @@
       Boolean(selectedProject && selectedProject.clientKey);
     setStageOptions(isClientTimer,
       timer.active ? (timer.activityType || timer.stage) : stage.value);
-    project.disabled = timer.active;
+    project.disabled = timer.active; project.title = timer.active ? "Encerre o timer para trocar de projeto" : "";
     stage.disabled = false;
     var selectedCompleted = selectedProject && selectedProject.status === "completed";
-    startBtn.disabled = timer.active || !!selectedCompleted;
-    startBtn.textContent = timer.active
-      ? "Timer ativo"
-      : selectedCompleted ? "Projeto concluído" : "Iniciar";
-    document.getElementById("live-pause").hidden = !timer.active;
-    document.getElementById("live-pause").textContent =
-      timer.paused ? "Continuar" : "Pausar";
-    stopBtn.hidden = !timer.active;
+    startBtn.disabled = (timer.active && !timer.paused) || !!selectedCompleted;
+    startBtn.title = timer.active && timer.paused ? "Play — continuar" : selectedCompleted ? "Projeto concluído" : "Play";
+    var pauseBtn = document.getElementById("live-pause");
+    pauseBtn.disabled = !timer.active || timer.paused;
+    stopBtn.disabled = !timer.active;
     renameBtn.disabled = mode === "client" ? !project.value : !selectedProject;
     completeBtn.disabled = mode === "client" || !selectedProject ||
       selectedCompleted ||
@@ -614,7 +519,9 @@
   }
 
   startBtn.addEventListener("click", function(){
-    if (destination() === "client") {
+    var t0 = L.live().localTimer;
+    if (t0.active && t0.paused) { L.pause(); refresh(); return; }
+    if (String(project.value).indexOf("client:") === 0) {
       var cid = project.value.indexOf("client:") === 0 ? project.value.slice(7) : "";
       var client = L.fixedClients().find(function(c){ return c.id === cid; });
       if (!client) {
@@ -645,12 +552,12 @@
   });
 
   newBtn.addEventListener("click", function(){
-    if (destination() === "client") { location.hash = "#/clientes-fixos"; return; }
+    if (String(project.value).indexOf("client:") === 0) { location.hash = "#/clientes-fixos"; return; }
     addProject();
   });
 
   renameBtn.addEventListener("click", function(){
-    if (destination() === "client") {
+    if (String(project.value).indexOf("client:") === 0) {
       var cid = project.value.indexOf("client:") === 0 ? project.value.slice(7) : "";
       var client = L.fixedClients().find(function(c){ return c.id === cid; });
       if (!client) { rtAlert("Escolha um cliente fixo primeiro."); return; }
@@ -721,12 +628,16 @@
     });
   });
 
+  document.getElementById("live-pause").addEventListener("click", function(){ setTimeout(refresh, 30); });
   stage.addEventListener("change", function(){
     L.changeStage(stage.value);
     refresh();
   });
 
   project.addEventListener("change", function(){
+    if (destinationEl) destinationEl.value = String(project.value).indexOf("client:") === 0 ? "client" : "project";
+    try { sessionStorage.setItem("rt.destination", destinationEl.value); } catch(e) {}
+    if (project.value === "__noclient") { location.hash = "#/clientes-fixos"; return; }
     if (project.value === "__new") {
       addProject();
     } else {

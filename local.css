@@ -179,3 +179,20 @@ body.light .rt-dd-menu{background:#fff}
 .rt-dd-item.is-on{color:var(--primary);font-weight:600}
 select.rt-dd-native{display:none!important}
 @media(max-width:1180px){.live{flex-basis:100%}}
+
+/* 0.3.2.2 — barra do topo no desenho do Ruan: uma linha, seletores + ícones */
+.topbar{flex-wrap:nowrap;min-height:60px;padding:8px 20px}
+.live{flex:1 1 auto;flex-wrap:nowrap;min-height:46px;padding:5px 8px 5px 14px;gap:10px;border-radius:999px;min-width:0}
+.rt-live-status{display:inline-flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;white-space:nowrap}
+.live-text{flex:none;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-destination-hidden{display:none!important}
+.rt-project-select{flex:1 1 240px;min-width:160px;max-width:360px;height:38px;border-radius:999px;padding:0 34px 0 16px;font-size:14px}
+.rt-stage{flex:0 1 190px;min-width:130px;height:38px;border-radius:999px;padding:0 34px 0 16px;font-size:14px}
+.rt-top-icons{display:inline-flex;align-items:center;gap:4px;flex:none}
+.rt-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--foreground);cursor:pointer}
+.rt-icon-btn svg{width:21px;height:21px;fill:currentColor}
+.rt-icon-btn:hover:not(:disabled){background:var(--fill-hover)}
+.rt-icon-btn:disabled{opacity:.32;cursor:default}
+.rt-icon-danger{color:var(--primary)}
+.rt-icon-plus svg{width:24px;height:24px}
+@media(max-width:1180px){.live-text{max-width:130px}.rt-phase{display:none}}

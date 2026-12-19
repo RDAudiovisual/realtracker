@@ -33,17 +33,19 @@
         <div class="savebar"><span id="save-state" class="save-state">Tudo salvo</span><button id="undo-btn" type="button" class="btn btn-sm undo-btn" disabled title="Nada para desfazer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>Desfazer</button></div>
         <span class="spacer"></span>
         <div id="live" class="live">
-          <span id="live-dot" class="dot"></span><span id="live-text" class="live-text">Timer parado</span><span id="live-time" class="live-time"></span>
-          <span id="rt-phase" class="rt-phase">Pronto</span><span id="rt-clock" class="live-time">45:00</span>
-          <select id="rt-destination" class="select rt-select rt-destination" aria-label="Destino do timer"><option value="project">Projeto</option><option value="client">Cliente fixo</option></select>
-          <select id="rt-project" class="select rt-select" aria-label="Projeto ou cliente fixo"><option value="">Escolha projeto</option></select>
+          <span id="live-dot" class="dot"></span>
+          <span class="rt-live-status"><span id="live-text" class="live-text">Timer parado</span><span id="live-time" class="live-time"></span><span id="rt-phase" class="rt-phase">Pronto</span><span id="rt-clock" class="live-time">45:00</span></span>
+          <select id="rt-destination" class="rt-destination-hidden" aria-hidden="true" tabindex="-1"><option value="project">Projeto avulso</option><option value="client">Cliente fixo</option></select>
+          <select id="rt-project" class="select rt-select rt-project-select" aria-label="Projeto ou cliente fixo"><option value="">Escolha projeto</option></select>
           <select id="rt-stage" class="select rt-select rt-stage" aria-label="Etapa"></select>
-          <button id="rt-start" type="button" class="btn btn-primary btn-sm">Iniciar</button>
-          <button id="live-pause" type="button" class="btn btn-sm" hidden>Pausar</button>
-          <button id="rt-stop" type="button" class="btn btn-sm btn-danger" hidden>Encerrar</button>
-          <button id="rt-rename" type="button" class="btn btn-sm" title="Renomear projeto">Renomear</button>
-          <button id="rt-complete" type="button" class="btn btn-sm" title="Concluir projeto">Concluir</button>
-          <button id="rt-new" type="button" class="btn btn-sm" title="Criar projeto">+</button>
+          <span class="rt-top-icons">
+          <button id="rt-start" type="button" class="rt-icon-btn" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+          <button id="live-pause" type="button" class="rt-icon-btn" title="Pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+          <button id="rt-complete" type="button" class="rt-icon-btn" title="Stop — concluir projeto" aria-label="Stop, concluir projeto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
+          <button id="rt-stop" type="button" class="rt-icon-btn rt-icon-danger" title="Encerrar timer" aria-label="Encerrar timer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg></button>
+          <button id="rt-rename" type="button" class="rt-icon-btn" title="Renomear" aria-label="Renomear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></button>
+          <button id="rt-new" type="button" class="rt-icon-btn rt-icon-plus" title="Novo projeto" aria-label="Novo projeto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
+          </span>
         </div>
       </header>
       <main id="view" class="view"><p class="loading">Carregando…</p></main>
