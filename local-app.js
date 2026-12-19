@@ -684,6 +684,47 @@
         if (window.__rtSelect) window.__rtSelect.set(listName, false);
         setTimeout(function(){ location.reload(); }, 50);
       });
+    } else if (action === "edit-start") {
+      if (window.__rtEdit) window.__rtEdit.set(el.getAttribute("data-list"), el.getAttribute("data-id"));
+      location.reload();
+      setTimeout(function(){ var f=document.getElementById("rt-edit-name"); if(f){f.focus(); f.select();} }, 80);
+    } else if (action === "edit-cancel") {
+      if (window.__rtEdit) window.__rtEdit.set(null);
+      location.reload();
+    } else if (action === "service-edit") {
+      var srow = el.closest ? el.closest("tr") : null;
+      if (srow) {
+        document.querySelectorAll(".rt-editing-row").forEach(function(r){ r.classList.remove("rt-editing-row"); });
+        srow.classList.add("rt-editing-row");
+        var first = srow.querySelector('[data-svc-field="name"]') || srow.querySelector("input,textarea");
+        if (first) { first.focus(); if (first.select) first.select(); }
+      }
+    } else if (action === "equip-save" || action === "cost-save" || action === "project-save") {
+      var ed = null; try { ed = JSON.parse(sessionStorage.getItem("rt.editing") || "null"); } catch(e) {}
+      if (!ed) { location.reload(); return; }
+      var money2 = function(id){ var e=document.getElementById(id); return e ? Number(String(e.value||"").replace(/\./g,"").replace(",",".")) || 0 : 0; };
+      var nameV = (document.getElementById("rt-edit-name") || {}).value || "";
+      nameV = nameV.trim();
+      if (action === "equip-save") {
+        var ev2 = money2("rt-edit-value");
+        var elife = Number((document.getElementById("rt-edit-life") || {}).value) || 0;
+        if (!nameV || !(ev2 > 0) || !(elife > 0)) { rtAlert("Preencha nome, valor e vida útil do equipamento."); return; }
+        var itemsE = []; try { itemsE = JSON.parse(L.meta("user","me","equipment") || "[]"); } catch(e) {}
+        var ixE = Number(ed.id);
+        if (!itemsE[ixE]) { rtAlert("Equipamento não encontrado."); return; }
+        itemsE[ixE] = [nameV, ev2, elife];
+        L.setMeta("user","me","equipment", JSON.stringify(itemsE));
+      } else if (action === "cost-save") {
+        var rC = L.updateCost(ed.id, nameV, money2("rt-edit-value"),
+          (document.getElementById("rt-edit-period") || {}).value,
+          (document.getElementById("rt-edit-category") || {}).value);
+        if (!rC.ok) { rtAlert(rC.error || "Não foi possível salvar o custo."); return; }
+      } else {
+        var rP = L.renameProject(ed.id, nameV);
+        if (!rP.ok) { rtAlert(rP.error || "Não foi possível renomear o projeto."); return; }
+      }
+      if (window.__rtEdit) window.__rtEdit.set(null);
+      setTimeout(function(){ location.reload(); }, 50);
     } else if (action === "delete-cost") {
       L.deleteCost(el.getAttribute("data-id"));
       location.reload();

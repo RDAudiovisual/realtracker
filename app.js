@@ -1203,6 +1203,14 @@
   }
   function selHead(list) { return selectMode[list] ? '<th class="rt-selcell"></th>' : ''; }
   window.__rtSelect = { set: function(list,on){ selectMode[list]=!!on; try { sessionStorage.setItem("rt.selectMode", JSON.stringify(selectMode)); } catch(e) {} } };
+  /* Linha em edição (botão Editar): estado na sessão para sobreviver ao
+     recarregamento que as telas fazem ao salvar. */
+  var editingRow = null;
+  try { editingRow = JSON.parse(sessionStorage.getItem("rt.editing") || "null"); } catch(e) {}
+  function isEditing(list,id){ return !!(editingRow && editingRow.list===list && String(editingRow.id)===String(id)); }
+  window.__rtEdit = { set: function(list,id){ editingRow = list ? {list:list,id:String(id)} : null; try { sessionStorage.setItem("rt.editing", JSON.stringify(editingRow)); } catch(e) {} } };
+  function editBtn(list,id){ return '<button type="button" class="btn btn-sm" data-rt-action="edit-start" data-list="'+list+'" data-id="'+attr(id)+'">Editar</button> '; }
+  function saveCancelBtns(action){ return '<button type="button" class="btn btn-sm btn-primary" data-rt-action="'+action+'">Salvar</button> <button type="button" class="btn btn-sm" data-rt-action="edit-cancel">Cancelar</button>'; }
 
   function viewProjects() {
     var d = data();
@@ -1213,11 +1221,17 @@
       var recs = S.records.filter(function(r){ return r.project && r.project.key === p.key; }).length;
       var charged = M.chargedOf(d.state, p.key);
       var perHour = charged != null && total > 0 ? charged / (total / 3600) : null;
+      if (isEditing("projects", p.key)) return '<tr class="rt-editing-row">' + selCell("projects", p.key) +
+        '<td><label class="rt-field"><span>Nome do projeto</span><input id="rt-edit-name" class="input" value="' + attr(p.name) + '"></label></td>' +
+        '<td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs + '</td>' +
+        '<td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td>' +
+        '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td><td></td>' +
+        '<td class="num">' + saveCancelBtns("project-save") + '</td></tr>';
       return '<tr>' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') +
         '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
-        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="open-project" data-key="' + attr(p.key) + '">Abrir</button> ' +
+        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num">' + editBtn("projects", p.key) + '<button type="button" class="btn btn-sm" data-rt-action="open-project" data-key="' + attr(p.key) + '">Abrir</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Projetos</h1></div>' +
@@ -1242,10 +1256,17 @@
     var costs = window.TTLocal && window.TTLocal.costs ? window.TTLocal.costs() : [];
     var monthly = monthlyCosts();
     var lv = priceLevels();
+    var costCats = ["Assinaturas e programas","Equipamentos","Internet e telefone","Impostos e MEI","Transporte","Alimentação","Marketing","Outros"];
     var costRows = costs.map(function(c){
+      if (isEditing("costs", c.id)) return '<tr class="rt-editing-row">' + selCell("costs", c.id) +
+        '<td><label class="rt-field"><span>Nome do custo</span><input id="rt-edit-name" class="input" value="' + attr(c.name) + '"></label></td>' +
+        '<td><label class="rt-field"><span>Categoria</span><select id="rt-edit-category" class="select">' + costCats.map(function(cat){ return '<option' + (cat===(c.category||"Outros") ? ' selected' : '') + '>' + esc(cat) + '</option>'; }).join("") + '</select></label></td>' +
+        '<td><label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-edit-value" class="input" inputmode="decimal" value="' + attr(moneyValue(c.value)) + '"></span></label></td>' +
+        '<td><label class="rt-field"><span>Período</span><select id="rt-edit-period" class="select"><option value="month"' + (c.period!=="year" ? ' selected' : '') + '>por mês</option><option value="year"' + (c.period==="year" ? ' selected' : '') + '>por ano</option></select></label></td>' +
+        '<td class="num">' + saveCancelBtns("cost-save") + '</td></tr>';
       return '<tr>' + selCell("costs", c.id) + '<td class="name">' + esc(c.name) + '</td><td><span class="pill">' + esc(c.category || "Outros") + '</span></td><td class="num">' + M.fmtMoney(Number(c.value)) +
         '</td><td class="muted">' + (c.period === "year" ? "por ano" : "por mês") +
-        '</td><td class="num"><button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-cost" data-id="' + attr(c.id) + '">Excluir</button></td></tr>';
+        '</td><td class="num">' + editBtn("costs", c.id) + '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-cost" data-id="' + attr(c.id) + '">Excluir</button></td></tr>';
     }).join("");
     var byCategory = {};
     costs.forEach(function(c){
@@ -1303,20 +1324,27 @@
       '</div>';
     var table = items.length ?
       selToolbar("equipment") + '<table class="table"><thead><tr>' + selHead("equipment") + '<th>Equipamento</th><th class="num">Valor</th><th class="num">Vida útil</th><th class="num">Depreciação/mês</th><th class="num">Ações</th></tr></thead><tbody>' +
-      items.map(function(it,ix){ return '<tr>'+selCell("equipment",ix)+'<td class="name">'+esc(it[0])+'</td><td class="num">'+M.fmtMoney(Number(it[1]))+'</td><td class="num">'+esc(it[2])+' meses</td><td class="num">'+M.fmtMoney(Number(it[2])>0 ? Number(it[1])/Number(it[2]) : 0)+'</td><td class="num"><button type="button" class="btn btn-sm btn-danger" data-rt-action="equip-delete" data-id="'+ix+'" data-name="'+attr(it[0])+'">Excluir</button></td></tr>'; }).join("") +
+      items.map(function(it,ix){
+        if (isEditing("equipment", ix)) return '<tr class="rt-editing-row">'+selCell("equipment",ix)+
+          '<td><label class="rt-field"><span>Nome do equipamento</span><input id="rt-edit-name" class="input" value="'+attr(it[0])+'"></label></td>'+
+          '<td><label class="rt-field"><span>Valor de reposição</span><span class="money"><span>R$</span><input id="rt-edit-value" class="input" inputmode="decimal" value="'+attr(moneyValue(it[1]))+'"></span></label></td>'+
+          '<td><label class="rt-field"><span>Vida útil (meses)</span><input id="rt-edit-life" class="input" inputmode="numeric" value="'+attr(it[2])+'"></label></td>'+
+          '<td class="num">'+M.fmtMoney(Number(it[2])>0 ? Number(it[1])/Number(it[2]) : 0)+'</td>'+
+          '<td class="num">'+saveCancelBtns("equip-save")+'</td></tr>';
+        return '<tr>'+selCell("equipment",ix)+'<td class="name">'+esc(it[0])+'</td><td class="num">'+M.fmtMoney(Number(it[1]))+'</td><td class="num">'+esc(it[2])+' meses</td><td class="num">'+M.fmtMoney(Number(it[2])>0 ? Number(it[1])/Number(it[2]) : 0)+'</td><td class="num">'+editBtn("equipment",ix)+'<button type="button" class="btn btn-sm btn-danger" data-rt-action="equip-delete" data-id="'+ix+'" data-name="'+attr(it[0])+'">Excluir</button></td></tr>'; }).join("") +
       '</tbody></table>' :
       '<p class="muted">Nenhum equipamento cadastrado. Com inventário, a depreciação é calculada item a item e substitui o valor manual.</p>';
     /* Depreciação manual só quando não há inventário, discreta. */
     var manual = items.length ? '' :
       '<div class="rt-cost-inputs"><label class="rt-field"><span>Depreciação manual (R$/mês)</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|depreciation" value="' + attr(moneyValue(s.depreciation)) + '" placeholder="0"></span></label>' +
       '<p class="muted small rt-cost-inputs-note">Reserva mensal para repor seu setup enquanto não há inventário. Ao cadastrar equipamentos, a depreciação passa a ser calculada item a item.</p></div>';
-    return '<div class="head"><h1>Equipamentos</h1></div>' + stats +
-      '<div class="card"><h2>Equipamentos</h2>' + table + manual +
-      '<div class="rt-equip-form">' +
+    var equipForm = '<div class="rt-equip-form rt-equip-form-top">' +
       '<label class="rt-field rt-field-name"><span>Nome do equipamento</span><input id="rt-equip-name" class="input" placeholder="Ex.: Mac mini"></label>' +
       '<label class="rt-field"><span>Valor de reposição</span><span class="money"><span>R$</span><input id="rt-equip-value" class="input" inputmode="decimal" placeholder="3.000"></span></label>' +
       '<label class="rt-field"><span>Vida útil (meses)</span><input id="rt-equip-life" class="input" inputmode="numeric" value="36"></label>' +
-      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="equip-add">Adicionar</button></div></div>';
+      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="equip-add">Adicionar</button></div>';
+    return '<div class="head"><h1>Equipamentos</h1></div>' + stats +
+      '<div class="card"><h2>Equipamentos</h2>' + equipForm + table + manual + '</div>';
   }
 
   /* Serviços: lista editável e persistida (meta user|me|services). Os 18 da
@@ -1390,19 +1418,11 @@
       '<td class="num"><span class="rt-svc-numwrap">'+inp("hours",numVal(sv.hours),"rt-svc-num","decimal")+'<span class="rt-svc-suffix">h</span></span></td>'+
       '<td class="num"><span class="rt-svc-numwrap"><span class="rt-svc-prefix">R$</span>'+inp("base",numVal(sv.base),"rt-svc-num","decimal")+'</span></td>'+
       '<td class="num rt-svc-value" data-svc-calc="'+attr(sv.id)+'">'+M.fmtMoney(svcCalc(sv))+'</td>'+
-      '<td class="num rt-svc-actions"><button type="button" class="btn btn-sm btn-danger" data-rt-action="service-delete" data-id="'+attr(sv.id)+'" data-name="'+attr(sv.name)+'">Excluir</button></td></tr>';
+      '<td class="num rt-svc-actions"><button type="button" class="btn btn-sm" data-rt-action="service-edit" data-id="'+attr(sv.id)+'">Editar</button> <button type="button" class="btn btn-sm btn-danger" data-rt-action="service-delete" data-id="'+attr(sv.id)+'" data-name="'+attr(sv.name)+'">Excluir</button></td></tr>';
     }).join("");
     var cols = (sel ? '<col class="rt-col-sel">' : '') +
       '<col class="rt-col-cat"><col><col class="rt-col-hours"><col class="rt-col-base"><col class="rt-col-value"><col class="rt-col-actions">';
-    return '<div class="head"><h1>Serviços</h1></div>' +
-    '<div class="card rt-svc-card"><h2>Tabela de serviços avulsos</h2>' +
-    '<p class="muted small rt-svc-intro">O valor de cada serviço é <strong>horas estimadas × base hora</strong>. Categoria, nome, escopo, horas e base são editáveis direto na tabela: edite um campo e saia dele para salvar.</p>' +
-    selToolbar("services") +
-    '<div class="rt-table-wrap"><table class="table rt-svc-table"><colgroup>'+cols+'</colgroup><thead><tr>' + selHead("services") +
-    '<th>Categoria</th><th>Serviço</th><th class="num">Horas est.</th><th class="num">Base hora</th><th class="num">Valor calculado</th><th class="num"><span class="rt-sr">Ações</span></th></tr></thead><tbody>' +
-    (rows || '<tr><td colspan="'+(sel?7:6)+'" class="muted table-empty">Nenhum serviço. Crie o primeiro abaixo.</td></tr>') +
-    '</tbody></table></div></div>' +
-    '<div class="card"><h2>Novo serviço</h2><div class="rt-form-grid">' +
+    var newServiceCard = '<div class="card"><h2>Novo serviço</h2><div class="rt-form-grid">' +
     '<label class="rt-field"><span>Categoria</span><input id="rt-newsvc-cat" class="input" placeholder="Ex.: Edição"></label>' +
     '<label class="rt-field rt-span2"><span>Nome do serviço</span><input id="rt-newsvc-name" class="input" placeholder="Ex.: Cobertura de casamento 6h"></label>' +
     '<label class="rt-field"><span>Horas estimadas</span><input id="rt-newsvc-hours" class="input" inputmode="decimal" placeholder="4"></label>' +
@@ -1410,6 +1430,14 @@
     '<label class="rt-field rt-span2"><span>Escopo incluso</span><input id="rt-newsvc-scope" class="input" placeholder="O que está incluído"></label>' +
     '<div class="rt-field"><span>Valor calculado</span><div class="rt-svc-preview" id="rt-newsvc-calc">horas × base</div></div>' +
     '</div><button type="button" class="btn btn-primary" data-rt-action="service-add">Adicionar serviço</button></div>';
+    return '<div class="head"><h1>Serviços</h1></div>' + newServiceCard +
+    '<div class="card rt-svc-card"><h2>Tabela de serviços avulsos</h2>' +
+    '<p class="muted small rt-svc-intro">O valor de cada serviço é <strong>horas estimadas × base hora</strong>. Categoria, nome, escopo, horas e base são editáveis direto na tabela: edite um campo e saia dele para salvar.</p>' +
+    selToolbar("services") +
+    '<div class="rt-table-wrap"><table class="table rt-svc-table"><colgroup>'+cols+'</colgroup><thead><tr>' + selHead("services") +
+    '<th>Categoria</th><th>Serviço</th><th class="num">Horas est.</th><th class="num">Base hora</th><th class="num">Valor calculado</th><th class="num"><span class="rt-sr">Ações</span></th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="'+(sel?7:6)+'" class="muted table-empty">Nenhum serviço. Crie o primeiro acima.</td></tr>') +
+    '</tbody></table></div></div>';
   }
 
   function viewQuote() {

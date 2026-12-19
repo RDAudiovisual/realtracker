@@ -378,6 +378,19 @@ function saveTimer() {
       return {ok:true, cost: cost};
     },
 
+    updateCost: function(id, name, value, period, category) {
+      name = String(name || "").trim();
+      value = Number(value);
+      if (!name || !(value > 0)) return {ok:false, error:"Informe nome e valor do custo."};
+      var cost = costs.find(function(c){ return c.id === id; });
+      if (!cost) return {ok:false, error:"Custo não encontrado."};
+      cost.name = name; cost.value = value;
+      cost.period = period === "year" ? "year" : "month";
+      cost.category = String(category || "Outros").trim() || "Outros";
+      if (DB.saveCosts) DB.saveCosts(costs);
+      return {ok:true, cost: cost};
+    },
+
     deleteCost: function(id) {
       var before = costs.length;
       costs = costs.filter(function(c){ return c.id !== id; });
