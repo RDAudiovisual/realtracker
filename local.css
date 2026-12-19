@@ -144,3 +144,12 @@ body.light .side-nav a.is-on{background:rgba(10,10,18,.06)}
 .rt-fc-scope-row .btn{height:40px;white-space:nowrap}
 .pill.is-bad{color:#f87171}
 @media(max-width:640px){.rt-fc-scope-row{grid-template-columns:1fr}.rt-destination{width:auto}}
+
+/* Resumo anual: pizza Faturado × Previsto × Tempo médio */
+.rt-pie-wrap{display:flex;align-items:center;gap:36px;flex-wrap:wrap;padding:8px 0 4px}
+.rt-pie{width:280px;height:280px;flex:none}
+.rt-pie-legend{flex:1;min-width:260px;display:grid;gap:12px}
+.rt-pie-legend-row{display:flex;align-items:center;gap:10px;font-size:15px}
+.rt-pie-legend-row strong{font-variant-numeric:tabular-nums}
+.rt-pie-dot{width:14px;height:14px;border-radius:4px;flex:none}
+@media(max-width:640px){.rt-pie{width:220px;height:220px}}

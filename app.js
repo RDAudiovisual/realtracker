@@ -1803,39 +1803,155 @@
       altCard + manual + acts + hist;
   }
 
-  function viewSummary() {
+  /* Resumo (desenho do Ruan, 2026-12-19): filtro de período no topo direito
+     (dia, semana, mês, 15/30/90 dias, ano) mudando indicadores, pizza e
+     tabela. REGRA: faturado é só o RECEBIDO (projeto marcado Pago;
+     mensalidade/extras de cliente fixo de mês já vencido). A receber é
+     PREVISTO, nunca faturado. Previsão = faturado + previsto. Tempo médio
+     editando = tempo total do período ÷ (projetos com tempo + entregas de
+     cliente fixo no período). */
+  var SUMMARY_PERIODS = [["dia","Dia"],["semana","Semana"],["mes","Mês"],["15d","15 dias"],["30d","30 dias"],["90d","90 dias"],["ano","Ano"]];
+  function summaryPeriod() {
+    var v = S.summaryPeriod;
+    if (!v) { try { v = localStorage.getItem("tt.summaryPeriod"); } catch (e) {} }
+    if (!SUMMARY_PERIODS.some(function (o) { return o[0] === v; })) v = "ano";
+    S.summaryPeriod = v;
+    return v;
+  }
+  function summaryRange(p) {
+    var now = new Date();
+    var today = M.startOfDay(now.getTime());
+    function back(days) { var x = new Date(today); x.setDate(x.getDate() - (days - 1)); return x.getTime(); }
+    if (p === "dia") return { from: today, to: null, label: "hoje" };
+    if (p === "semana") return { from: back(7), to: null, label: "nos últimos 7 dias" };
+    if (p === "15d") return { from: back(15), to: null, label: "nos últimos 15 dias" };
+    if (p === "30d") return { from: back(30), to: null, label: "nos últimos 30 dias" };
+    if (p === "90d") return { from: back(90), to: null, label: "nos últimos 90 dias" };
+    if (p === "mes") return { from: new Date(now.getFullYear(), now.getMonth(), 1).getTime(), to: new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime(), label: "neste mês" };
+    return { from: new Date(now.getFullYear(), 0, 1).getTime(), to: null, label: "neste ano" };
+  }
+  // Mensalidade/extras de um mês: recebido se o mês já passou, ou se é o mês
+  // atual e o dia de vencimento já chegou. Sem vencimento no mês atual = previsto.
+  function fixedMonthReceived(client, y, m) {
+    var now = new Date();
+    var ym = ymKey(y, m), cur = ymKey(now.getFullYear(), now.getMonth());
+    if (ym < cur) return true;
+    if (ym > cur) return false;
+    return Boolean(client.dueDay && now.getDate() >= Number(client.dueDay));
+  }
+  function summaryCalc(from, to) {
     var d = data();
     var list = window.TTLocal ? window.TTLocal.projects() : [];
-    var year = new Date().getFullYear();
-    var months = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
-    var fClients = fixedClients();
-    var fEvents = fixedEvents();
-    var fixedYear = 0;
-    var rows = months.map(function(label, m){
-      var secs = 0, active = {};
-      d.segments.forEach(function(sg){
-        var dt = new Date(sg.start);
-        if (dt.getFullYear() === year && dt.getMonth() === m) { secs += (new Date(sg.end)-dt)/1000; if (sg.project) active[sg.project.key] = true; }
+    var fClients = fixedClients(), fEvents = fixedEvents();
+    var secs = 0, active = {};
+    d.segments.forEach(function (sg) {
+      if (from != null && sg.s0 < from) return;
+      if (to != null && sg.s0 >= to) return;
+      secs += (sg.s1 - sg.s0) / 1000;
+      if (sg.project && !sg.clientKey) active[sg.project.key] = true;
+    });
+    var faturado = 0, previsto = 0;
+    list.forEach(function (pr) {
+      if (pr.clientKey || !active[pr.key]) return;
+      var v = M.chargedOf(d.state, pr.key) || 0;
+      var paid = d.state.meta["project|" + pr.key + "|paid"];
+      if (paid && paid.value) faturado += v; else previsto += v;
+    });
+    // Meses que cruzam o período entram com mensalidade + extras do mês.
+    var end = to != null ? to - 1 : Date.now();
+    var cur = new Date(from != null ? from : end);
+    cur = { y: cur.getFullYear(), m: cur.getMonth() };
+    var last = { y: new Date(end).getFullYear(), m: new Date(end).getMonth() };
+    var guard = 0;
+    while ((cur.y < last.y || (cur.y === last.y && cur.m <= last.m)) && guard < 600) {
+      guard += 1;
+      fClients.forEach(function (c) {
+        var v = fixedRevenueMonth(c, cur.y, cur.m, d.segments, fEvents);
+        if (fixedMonthReceived(c, cur.y, cur.m)) faturado += v; else previsto += v;
       });
-      var fixedMonth = fClients.reduce(function(acc,c){ return acc + fixedRevenueMonth(c, year, m, d.segments, fEvents); },0);
-      fixedYear += fixedMonth;
-      var billed = list.reduce(function(acc,p){ return acc + (!p.clientKey && active[p.key] ? (M.chargedOf(d.state,p.key)||0) : 0); },0) + fixedMonth;
-      var cost = monthlyTotal();
-      var result = billed - cost;
-      var perHour = secs > 0 ? billed/(secs/3600) : null;
-      return '<tr><td class="name">'+label+'</td><td class="num">'+M.fmtHM(secs)+'</td><td class="num">'+M.fmtMoney(billed)+'</td><td class="num">'+M.fmtMoney(cost)+'</td><td class="num">'+M.fmtMoney(result)+'</td><td class="num">'+(perHour!=null?M.fmtMoney(perHour)+'/h':'—')+'</td></tr>';
-    }).join("");
-    var totalBilled = list.reduce(function(acc,p){ return acc + (p.clientKey ? 0 : (M.chargedOf(d.state,p.key)||0)); },0) + fixedYear;
-    var totalSecs = d.segments.reduce(function(acc,sg){ return acc + (new Date(sg.end)-new Date(sg.start))/1000; },0);
-    return '<div class="head"><h1>Resumo '+year+'</h1></div>' +
-    '<div class="card"><h2>Ano até agora</h2>' +
-    '<div class="opt"><div class="opt-text"><div class="opt-title">Faturado (projetos + clientes fixos)</div><div class="opt-sub">Projetos avulsos pelo quanto você cobrou; clientes fixos pela mensalidade dos meses ativos mais alterações extras.</div></div><div class="big-money">'+M.fmtMoney(totalBilled)+'</div></div>' +
-    '<div class="opt"><div class="opt-text"><div class="opt-title">Clientes fixos no ano</div><div class="opt-sub">Mensalidades de clientes ativos (a partir do início do contrato) + alterações extras.</div></div><div class="big-money">'+M.fmtMoney(fixedYear)+'</div></div>' +
-    '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo editando</div></div><div class="big-money">'+M.fmtHM(totalSecs)+'</div></div>' +
-    '<div class="opt"><div class="opt-text"><div class="opt-title">Sua hora média real</div><div class="opt-sub">Faturado ÷ tempo editado. Compare com piso, saudável e ideal em Custos.</div></div><div class="big-money">'+(totalSecs>0?M.fmtMoney(totalBilled/(totalSecs/3600))+'/h':'—')+'</div></div></div>' +
-    '<div class="card"><h2>Mês a mês</h2><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Faturado</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>'+rows+'</tbody></table>' +
-    '<p class="muted small">Faturado do mês soma o valor cobrado dos projetos avulsos com tempo naquele mês, mais a mensalidade dos clientes fixos ativos naquele mês e as alterações extras deles. Tempo do mês inclui criação, ajuste e reunião de cliente fixo. Custo mensal é o total completo de Custos: operação, pró-labore e depreciação.</p></div>';
+      cur = shiftMonth(cur, 1);
+    }
+    var deliveries = fEvents.filter(function (e) {
+      return e.kind === "delivery" && (from == null || e.at >= from) && (to == null || e.at < to);
+    }).length;
+    var units = Object.keys(active).length + deliveries;
+    return { secs: secs, faturado: faturado, previsto: previsto,
+      previsao: faturado + previsto, units: units,
+      tempoMedio: units > 0 ? secs / units : null,
+      horaMedia: secs > 0 ? faturado / (secs / 3600) : null };
   }
+  function summaryPie(c) {
+    var parts = [
+      { label: "Faturado", value: c.faturado, display: M.fmtMoney(c.faturado), color: "#FB3640" },
+      { label: "Previsto", value: c.previsto, display: M.fmtMoney(c.previsto), color: "#2E6DA4" },
+      { label: "Tempo médio editando", value: c.tempoMedio != null ? c.tempoMedio / 3600 : 0,
+        display: c.tempoMedio != null ? M.fmtHM(c.tempoMedio) : "—", color: "#8A8A93" }
+    ];
+    var total = parts.reduce(function (a, x) { return a + x.value; }, 0);
+    var cx = 110, cy = 110, r = 100, ang = -Math.PI / 2, paths = "";
+    if (total > 0) {
+      parts.forEach(function (x) {
+        if (x.value <= 0) return;
+        var sweep = x.value / total * Math.PI * 2;
+        if (sweep >= Math.PI * 2 - 0.0001) {
+          paths += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + x.color + '"><title>' + esc(x.label) + ": " + esc(x.display) + "</title></circle>";
+        } else {
+          var x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang);
+          var x2 = cx + r * Math.cos(ang + sweep), y2 = cy + r * Math.sin(ang + sweep);
+          paths += '<path d="M' + cx + " " + cy + " L" + x1.toFixed(1) + " " + y1.toFixed(1) +
+            " A" + r + " " + r + " 0 " + (sweep > Math.PI ? 1 : 0) + " 1 " + x2.toFixed(1) + " " + y2.toFixed(1) +
+            ' Z" fill="' + x.color + '" stroke="var(--background,#050505)" stroke-width="3"><title>' +
+            esc(x.label) + ": " + esc(x.display) + "</title></path>";
+        }
+        ang += sweep;
+      });
+    } else {
+      paths = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="var(--border-soft,#2a2a2e)" stroke-width="2"/>';
+    }
+    var legend = parts.map(function (x) {
+      var pct = total > 0 ? Math.round(x.value / total * 100) : 0;
+      return '<div class="rt-pie-legend-row"><span class="rt-pie-dot" style="background:' + x.color + '"></span>' +
+        "<span>" + esc(x.label) + '</span><span class="spacer"></span><strong>' + esc(x.display) + "</strong>" +
+        '<span class="muted">' + pct + "%</span></div>";
+    }).join("");
+    return '<div class="rt-pie-wrap"><svg class="rt-pie" viewBox="0 0 220 220" role="img" aria-label="Gráfico Faturado, Previsto e Tempo médio editando">' +
+      paths + '</svg><div class="rt-pie-legend">' + legend + "</div></div>";
+  }
+  function viewSummary() {
+    var year = new Date().getFullYear();
+    var p = summaryPeriod();
+    var r = summaryRange(p);
+    var c = summaryCalc(r.from, r.to);
+    var filter = '<div class="seg" role="group" aria-label="Período do resumo">' + SUMMARY_PERIODS.map(function (o) {
+      return '<button type="button" data-action="summary-period" data-value="' + o[0] + '" class="' + (p === o[0] ? "is-on" : "") + '">' + o[1] + "</button>";
+    }).join("") + "</div>";
+    function stat(label, value, sub) {
+      return '<div class="rt-stat"><div class="rt-stat-label">' + esc(label) + '</div><div class="rt-stat-value">' + value + "</div>" +
+        (sub ? '<div class="rt-stat-sub">' + esc(sub) + "</div>" : "") + "</div>";
+    }
+    var stats = '<div class="rt-stats rt-stats-4">' +
+      stat("Previsão de faturamento", M.fmtMoney(c.previsao), "faturado + previsto " + r.label) +
+      stat("Faturado", M.fmtMoney(c.faturado), "só o que já foi recebido") +
+      stat("Tempo editado", M.fmtHM(c.secs), r.label) +
+      stat("Valor da hora média", c.horaMedia != null ? M.fmtMoney(c.horaMedia) + "/h" : "—", "faturado ÷ tempo editado") +
+      "</div>";
+    var months = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+    var rows = months.map(function (label, m) {
+      var mc = summaryCalc(new Date(year, m, 1).getTime(), new Date(year, m + 1, 1).getTime());
+      var cost = monthlyTotal();
+      return '<tr><td class="name">' + label + '</td><td class="num">' + M.fmtHM(mc.secs) +
+        '</td><td class="num">' + M.fmtMoney(mc.faturado) + '</td><td class="num">' + M.fmtMoney(mc.previsto) +
+        '</td><td class="num">' + M.fmtMoney(cost) + '</td><td class="num">' + M.fmtMoney(mc.faturado - cost) +
+        '</td><td class="num">' + (mc.horaMedia != null ? M.fmtMoney(mc.horaMedia) + "/h" : "—") + "</td></tr>";
+    }).join("");
+    return '<div class="head"><h1>Resumo anual</h1><span class="spacer"></span>' + filter + "</div>" +
+      stats +
+      '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
+      '<p class="muted small">Faturado é só o recebido: projeto marcado Pago e mensalidade/extras de cliente fixo de mês já vencido. Projeto A receber e mensalidade ainda não vencida entram como previsto. Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
+      '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<p class="muted small">Resultado é faturado menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Previsto não entra no resultado até ser recebido.</p></div>';
+  }
+
 
 
   /* Planos: quantidades editáveis e persistidas (meta user|me|planQty).
@@ -2022,6 +2138,11 @@
       S.rangeOpen = false;
       return render(true);
     }
+    if (action === "summary-period") {
+      S.summaryPeriod = el.getAttribute("data-value");
+      try { localStorage.setItem("tt.summaryPeriod", S.summaryPeriod); } catch (e) {}
+      return render(true);
+    }
     if (action === "period") {
       S.rangeOpen = false;
       S.period = el.getAttribute("data-value");
@@ -2051,8 +2172,8 @@
     }
     if (action === "download-csv") return download("time-tracker.csv", csv(), "text/csv;charset=utf-8");
     if (action === "download-json") {
-      var data = window.TTLocal && window.TTLocal.exportData ? window.TTLocal.exportData() : { records: S.records };
-      return download("realtracker-backup.json", JSON.stringify(Object.assign({ schema: M.SCHEMA, exportedAt: new Date().toISOString() }, data), null, 1), "application/json");
+      var exportObj = window.TTLocal && window.TTLocal.exportData ? window.TTLocal.exportData() : { records: S.records };
+      return download("realtracker-backup.json", JSON.stringify(Object.assign({ schema: M.SCHEMA, exportedAt: new Date().toISOString() }, exportObj), null, 1), "application/json");
     }
     if (action === "sel-cancel") {
       S.selRange = null;
