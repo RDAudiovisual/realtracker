@@ -413,6 +413,8 @@
     if (parts[0] === "servicos") return { name: "services", q: q };
     if (parts[0] === "resumo") return { name: "summary", q: q };
     if (parts[0] === "planos") return { name: "plans", q: q };
+    if (parts[0] === "clientes-fixos") return { name: "fixedClients", q: q };
+    if (parts[0] === "cliente-fixo" && parts[1]) return { name: "fixedClient", key: parts[1], q: q };
     if (parts[0] === "projeto" && parts[1]) return { name: "project", key: parts[1], q: q };
     if (parts[0] === "dia") return { name: "day", day: parts[1] || M.dayKey(Date.now()), q: q };
     if (parts[0] === "opcoes") return { name: "options", q: q };
@@ -563,7 +565,7 @@
       return sum.byDay[k] >= 60;
     }).length;
     var projectKeys = Object.keys(sum.byProject).filter(function (k) {
-      return sum.byProject[k].total >= 60;
+      return sum.byProject[k].total >= 60 && k.indexOf("client:") !== 0;
     });
 
     var allSum = M.summarize(d.segments, {});
@@ -647,7 +649,10 @@
     var goal = goalValue();
     var withValue = [];
     var missing = [];
+    var linkedKeys = {};
+    (window.TTLocal ? window.TTLocal.projects() : []).forEach(function (pp) { if (pp.clientKey) linkedKeys[pp.key] = true; });
     projectKeys.forEach(function (pk) {
+      if (linkedKeys[pk]) return; // projeto de cliente fixo: dinheiro é a mensalidade, não o cobrado
       // O valor cobrado paga o projeto inteiro: no período, entra a parte proporcional às horas dele ali.
       var c = M.chargedOf(st, pk);
       var total = allSum.byProject[pk] ? allSum.byProject[pk].total : 0;
@@ -1000,7 +1005,7 @@
         if (x1 <= x0) return "";
         var stg = M.STAGE_BY_ID[s.stage];
         var idle = s.type === "idle";
-        var title = hhmm(s.s0) + "–" + hhmm(s.s1) + " · " + M.fmtHM(s.sec) + " · " + (idle ? "Parado" : (stg ? stg.label : "")) + " · " + videoName(d, s.video ? s.video.key : "");
+        var title = hhmm(s.s0) + "–" + hhmm(s.s1) + " · " + M.fmtHM(s.sec) + " · " + (idle ? "Parado" : (s.activityType ? ACTIVITY_LABEL[s.activityType] : stg ? stg.label : "")) + " · " + projectName(d, s.project ? s.project.key : "");
         return (
           '<button type="button" class="tl-block' + (idle ? " is-idle" : "") + (s.live ? " is-live" : "") + (S.sel === s.id ? " is-sel" : "") + '" data-action="block" data-id="' + attr(s.id) +
           '" title="' + attr(title) + '" data-f0="' + ((x0 - a) / span).toFixed(6) + '" data-f1="' + ((x1 - a) / span).toFixed(6) + '" style="left:calc(' + (((x0 - a) / span) * 100).toFixed(3) + "% + 1px);width:calc(" + (((x1 - x0) / span) * 100).toFixed(3) + "% - 2px);" + (idle ? "" : "background:" + (stg ? stg.color : "#7c878d")) + '"></button>'
@@ -1036,7 +1041,7 @@
         var stg = M.STAGE_BY_ID[s.stage];
         return (
           '<tr class="is-link' + (S.sel === s.id ? " is-focus" : "") + '" data-action="block" data-id="' + attr(s.id) + '"><td class="muted" style="white-space:nowrap">' + hhmm(s.s0) + " – " + hhmm(s.s1) + "</td><td>" +
-          (idle ? '<span class="muted">Parado</span>' : stageDot(s.stage) + " " + esc(stg ? stg.label : "")) +
+          (idle ? '<span class="muted">Parado</span>' : s.activityType ? esc(ACTIVITY_LABEL[s.activityType] || s.activityType) : stageDot(s.stage) + " " + esc(stg ? stg.label : "")) +
           '</td><td><span class="name">' + esc(videoName(d, s.video ? s.video.key : "")) + '</span> <span class="muted small">' + esc(projectName(d, s.project ? s.project.key : "")) + "</span></td><td>" +
           (idle ? (s.live ? '<span class="pill">parado agora</span>' : "") : s.live ? '<span class="pill is-live">contando</span>' : s.hand ? '<span class="pill is-hand">ajustado à mão</span>' : s.recovered ? '<span class="pill">recuperado</span>' : outsidePill(s)) +
           '</td><td class="num">' + M.fmtHM(s.sec) + "</td></tr>"
@@ -1221,14 +1226,24 @@
       var recs = S.records.filter(function(r){ return r.project && r.project.key === p.key; }).length;
       var charged = M.chargedOf(d.state, p.key);
       var perHour = charged != null && total > 0 ? charged / (total / 3600) : null;
+      var fcOpts = '<option value="">Projeto avulso (sem cliente fixo)</option>' + fixedClients().map(function(c){
+        return '<option value="' + attr(c.id) + '"' + (p.clientKey === c.id ? ' selected' : '') + '>Cliente fixo: ' + esc(c.name) + '</option>';
+      }).join("");
+      var fcTypeOpts = ["criacao","ajuste","reuniao"].map(function(t){
+        return '<option value="' + t + '"' + ((p.activityType || "criacao") === t ? ' selected' : '') + '>' + ACTIVITY_LABEL[t] + '</option>';
+      }).join("");
       if (isEditing("projects", p.key)) return '<tr class="rt-editing-row">' + selCell("projects", p.key) +
-        '<td><label class="rt-field"><span>Nome do projeto</span><input id="rt-edit-name" class="input" value="' + attr(p.name) + '"></label></td>' +
+        '<td><label class="rt-field"><span>Nome do projeto</span><input id="rt-edit-name" class="input" value="' + attr(p.name) + '"></label>' +
+        '<label class="rt-field"><span>Cliente fixo</span><select id="rt-edit-client" class="select">' + fcOpts + '</select></label>' +
+        '<label class="rt-field"><span>Tipo de atividade</span><select id="rt-edit-activity" class="select">' + fcTypeOpts + '</select></label></td>' +
         '<td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs + '</td>' +
         '<td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td>' +
         '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td><td></td>' +
         '<td class="num">' + saveCancelBtns("project-save") + '</td></tr>';
+      var fcName = p.clientKey ? (fixedClientById(p.clientKey) || {}).name : null;
       return '<tr>' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') +
+        (fcName ? ' <span class="pill is-live">Cliente fixo: ' + esc(fcName) + '</span>' : '') +
         '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
         '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num">' + editBtn("projects", p.key) + '<button type="button" class="btn btn-sm" data-rt-action="open-project" data-key="' + attr(p.key) + '">Abrir</button> ' +
@@ -1461,32 +1476,365 @@
   window.__rtQuote = { services: serviceList, levels: priceLevels, setServices: function(list){ servicesCache = list; } };
 
 
+  /* --- Clientes fixos ---------------------------------------------------------
+     Cadastro em meta user|me|fixedClients; entregas e alterações em meta
+     user|me|fixedClientEvents. Tempo é segmento com clientKey + activityType
+     (criacao/ajuste/reuniao, sem captação). Alterações incluídas são POR
+     ENTREGA: cada entrega concede N incluídas, consumidas em ordem (FIFO);
+     o que passar é extra = percentual editável (padrão 20%) do valor mensal.
+     Entrega abre janela de 24h: aguardando retorno; sem alteração em 24h,
+     arquivo final. */
+  var ACTIVITY_LABEL = { criacao: "Criação", ajuste: "Ajuste", reuniao: "Reunião" };
+  var FIXED_STATUS = { ativo: "Ativo", pausado: "Pausado", encerrado: "Encerrado" };
+  function fixedClients() {
+    try { var x = JSON.parse(settings().fixedClients || "[]"); return Array.isArray(x) ? x : []; } catch (e) { return []; }
+  }
+  function fixedEvents() {
+    try { var x = JSON.parse(settings().fixedClientEvents || "[]"); return Array.isArray(x) ? x : []; } catch (e) { return []; }
+  }
+  function fixedClientById(id) { return fixedClients().find(function (c) { return c.id === id; }) || null; }
+  function ymKey(y, m) { return y + "-" + ("0" + (m + 1)).slice(-2); }
+  function ymOf(ts) { var d = new Date(ts); return ymKey(d.getFullYear(), d.getMonth()); }
+  function deliveryStatus(ev, events, now) {
+    now = now || Date.now();
+    var alt = (events || []).find(function (e) { return e.kind === "alteration" && e.deliveryId === ev.id; });
+    if (alt) return { id: "alteracao", label: "Alteração recebida", cls: "is-warn" };
+    if (now < ev.at + 24 * 3600000) return { id: "aguardando", label: "Aguardando retorno (24h)", cls: "is-live" };
+    return { id: "final", label: "Arquivo final", cls: "" };
+  }
+  function fixedStats(client, y, m, segments, events, now) {
+    var ym = ymKey(y, m);
+    var byType = { criacao: 0, ajuste: 0, reuniao: 0 };
+    var total = 0;
+    var acts = (segments || []).filter(function (s) { return s.clientKey === client.id; });
+    acts.forEach(function (s) {
+      if (ymOf(s.s0) !== ym) return;
+      var sec = (s.s1 - s.s0) / 1000;
+      total += sec;
+      if (byType[s.activityType] != null) byType[s.activityType] += sec;
+    });
+    var evs = (events || []).filter(function (e) { return e.clientKey === client.id; })
+      .slice().sort(function (a, b) { return a.at - b.at; });
+    var deliveries = evs.filter(function (e) { return e.kind === "delivery"; });
+    var alterations = evs.filter(function (e) { return e.kind === "alteration"; });
+    // FIFO das incluídas por entrega, sobre todo o histórico até cada alteração.
+    var grants = [];
+    var extraById = {};
+    evs.forEach(function (e) {
+      if (e.kind === "delivery") {
+        var n = e.included != null ? Number(e.included) : Number(client.alterationsPerDelivery) || 0;
+        grants.push({ deliveryId: e.id, remaining: Math.max(0, n) });
+      } else if (e.kind === "alteration") {
+        var g = null;
+        if (e.deliveryId) g = grants.find(function (x) { return x.deliveryId === e.deliveryId && x.remaining > 0; });
+        if (!g) g = grants.find(function (x) { return x.remaining > 0; });
+        if (g) { g.remaining -= 1; extraById[e.id] = false; }
+        else extraById[e.id] = true;
+      }
+    });
+    var monthDeliveries = deliveries.filter(function (e) { return ymOf(e.at) === ym; });
+    var monthAlterations = alterations.filter(function (e) { return ymOf(e.at) === ym; });
+    var deliveredByItem = {};
+    monthDeliveries.forEach(function (e) {
+      var k = e.scopeItemId || e.scopeItemName || "";
+      deliveredByItem[k] = (deliveredByItem[k] || 0) + 1;
+    });
+    var includedGranted = monthDeliveries.reduce(function (acc, e) {
+      return acc + Math.max(0, e.included != null ? Number(e.included) : Number(client.alterationsPerDelivery) || 0);
+    }, 0);
+    var extras = monthAlterations.filter(function (e) { return extraById[e.id]; }).length;
+    var monthly = Number(client.monthlyValue) || 0;
+    var pct = client.extraPercent != null ? Number(client.extraPercent) : 20;
+    var extraUnit = monthly * pct / 100;
+    var extrasValue = extras * extraUnit;
+    var perHourWith = total > 0 ? (monthly + extrasValue) / (total / 3600) : null;
+    var perHourWithout = total > 0 ? monthly / (total / 3600) : null;
+    var lv = priceLevels();
+    var diag = null;
+    if (perHourWith != null && lv) {
+      diag = perHourWith < lv.piso ? { label: "Abaixo do piso · prejuízo", cls: "is-bad" }
+        : perHourWith < lv.saudavel ? { label: "Acima do piso, abaixo do saudável", cls: "is-warn" }
+        : perHourWith < lv.ideal ? { label: "Saudável, abaixo do ideal", cls: "is-ok" }
+        : { label: "Acima do ideal", cls: "is-ok" };
+    }
+    return {
+      ym: ym, total: total, byType: byType, activities: acts.filter(function (s) { return ymOf(s.s0) === ym; }),
+      deliveries: monthDeliveries, allDeliveries: deliveries, alterations: monthAlterations,
+      deliveredByItem: deliveredByItem, includedGranted: includedGranted,
+      used: monthAlterations.length, includedUsed: monthAlterations.length - extras,
+      extras: extras, extraUnit: extraUnit, extraPercent: pct, extrasValue: extrasValue,
+      monthly: monthly, perHourWith: perHourWith, perHourWithout: perHourWithout,
+      levels: lv, diag: diag, extraById: extraById,
+      remainingIncluded: grants.reduce(function (a, g) { return a + g.remaining; }, 0)
+    };
+  }
+  function fixedMonthlyCounts(client, y, m) {
+    var ym = ymKey(y, m);
+    var now = new Date();
+    if (ym > ymKey(now.getFullYear(), now.getMonth())) return false;
+    if (client.startMonth && ym < client.startMonth) return false;
+    if ((client.status || "ativo") === "ativo") return true;
+    return Boolean(client.statusSinceMonth && ym < client.statusSinceMonth);
+  }
+  function fixedRevenueMonth(client, y, m, segments, events) {
+    var st = fixedStats(client, y, m, segments, events);
+    return (fixedMonthlyCounts(client, y, m) ? st.monthly : 0) + st.extrasValue;
+  }
+  window.__rtFixed = { clients: fixedClients, events: fixedEvents, stats: fixedStats,
+    deliveryStatus: deliveryStatus, revenueMonth: fixedRevenueMonth, labels: ACTIVITY_LABEL };
+
+  function scopeRowHtml(item) {
+    item = item || { name: "", qty: "" };
+    return '<div class="rt-fc-scope-row">' +
+      '<label class="rt-field"><span>Item do escopo</span><input class="input rt-fc-scope-name" value="' + attr(item.name || "") + '" placeholder="Ex.: Vídeos"></label>' +
+      '<label class="rt-field"><span>Quantidade/mês</span><input class="input rt-fc-scope-qty" inputmode="numeric" value="' + attr(item.qty != null ? item.qty : "") + '" placeholder="0"></label>' +
+      '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-scope-remove">Remover item</button></div>';
+  }
+  function fixedForm(prefix, client, saveAction, saveLabel) {
+    client = client || {};
+    var scope = Array.isArray(client.scope) && client.scope.length ? client.scope
+      : [{ name: "Vídeos", qty: "" }, { name: "Artes", qty: "" }];
+    var planOpts = [["", "Nenhum"], ["presenca", "Plano Presença"], ["autoridade", "Plano Autoridade"], ["escala", "Plano Escala"]]
+      .map(function (o) { return '<option value="' + o[0] + '"' + ((client.planOrigin || "") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("");
+    var statusOpts = Object.keys(FIXED_STATUS).map(function (k) {
+      return '<option value="' + k + '"' + ((client.status || "ativo") === k ? " selected" : "") + ">" + FIXED_STATUS[k] + "</option>";
+    }).join("");
+    return '<div class="rt-form-grid">' +
+      '<label class="rt-field rt-span2"><span>Nome do cliente</span><input id="' + prefix + '-name" class="input" value="' + attr(client.name || "") + '" placeholder="Nome do cliente fixo"></label>' +
+      '<label class="rt-field"><span>Valor mensal (R$)</span><span class="money"><span>R$</span><input id="' + prefix + '-monthly" class="input" inputmode="decimal" value="' + attr(moneyValue(client.monthlyValue)) + '" placeholder="0"></span></label>' +
+      '<label class="rt-field"><span>Dia de vencimento</span><input id="' + prefix + '-due" class="input" inputmode="numeric" min="1" max="31" value="' + attr(client.dueDay || "") + '" placeholder="Ex.: 10"></label>' +
+      '<label class="rt-field"><span>Situação</span><select id="' + prefix + '-status" class="select">' + statusOpts + "</select></label>" +
+      '<label class="rt-field"><span>Plano de origem</span><select id="' + prefix + '-plan" class="select" data-fc-plan="' + prefix + '">' + planOpts + '</select><span class="rt-hint">Só pré-preenche escopo e valor ao cadastrar; depois o cliente é independente.</span></label>' +
+      '<label class="rt-field"><span>Início do contrato</span><input id="' + prefix + '-start" type="month" class="input" value="' + attr(client.startMonth || "") + '"></label>' +
+      '<label class="rt-field"><span>Alterações incluídas por entrega</span><input id="' + prefix + '-per-delivery" class="input" inputmode="numeric" value="' + attr(client.alterationsPerDelivery != null ? client.alterationsPerDelivery : 1) + '"></label>' +
+      '<label class="rt-field"><span>Alteração extra (% do mensal)</span><input id="' + prefix + '-extra-percent" class="input" inputmode="decimal" value="' + attr(numVal(client.extraPercent != null ? client.extraPercent : 20)) + '"><span class="rt-hint">Padrão 20% do valor mensal do contrato.</span></label>' +
+      '<label class="rt-field rt-span2"><span>Regra de alteração / pagamento (texto)</span><input id="' + prefix + '-rule" class="input" value="' + attr(client.ruleText || "") + '" placeholder="Ex.: 1 rodada por vídeo, retorno em 24h"></label>' +
+      "</div>" +
+      '<div class="rt-fc-scope" id="' + prefix + '-scope"><div class="rt-fc-scope-head"><strong>Escopo mensal</strong>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="fixed-scope-add" data-prefix="' + prefix + '">Adicionar item</button></div>' +
+      scope.map(scopeRowHtml).join("") + "</div>" +
+      '<p class="muted small">Ao registrar uma entrega, abre a janela de 24h para o cliente pedir alteração. Sem retorno em 24h, considera-se arquivo final.</p>' +
+      '<button type="button" class="btn btn-primary" data-rt-action="' + saveAction + '" data-prefix="' + prefix + '" data-id="' + attr(client.id || "") + '">' + saveLabel + "</button>" +
+      (saveAction === "fixed-save" ? ' <button type="button" class="btn" data-rt-action="edit-cancel">Cancelar</button>' : "");
+  }
+  function scopeSummary(client, st) {
+    var parts = (client.scope || []).filter(function (it) { return Number(it.qty) > 0; }).map(function (it) {
+      var done = st.deliveredByItem[it.id] || st.deliveredByItem[it.name] || 0;
+      return esc(it.name) + " " + done + "/" + Number(it.qty);
+    });
+    return parts.length ? parts.join(" · ") : "—";
+  }
+  function viewFixedClients() {
+    var d = data();
+    var now = new Date();
+    var list = fixedClients();
+    var rows = list.map(function (c) {
+      var st = fixedStats(c, now.getFullYear(), now.getMonth(), d.segments, fixedEvents());
+      if (isEditing("fixedClients", c.id)) {
+        return '<tr class="rt-editing-row">' + selCell("fixedClients", c.id) + '<td colspan="7">' +
+          fixedForm("rt-edit-fc", c, "fixed-save", "Salvar cliente") + "</td></tr>";
+      }
+      return "<tr>" + selCell("fixedClients", c.id) +
+        '<td class="name">' + esc(c.name) + ' <span class="pill">' + esc(FIXED_STATUS[c.status || "ativo"] || c.status) + "</span>" +
+        (c.dueDay ? '<div class="muted small">Vence dia ' + esc(c.dueDay) + "</div>" : "") + "</td>" +
+        '<td class="num">' + M.fmtMoney(Number(c.monthlyValue) || 0) + "</td>" +
+        "<td>" + scopeSummary(c, st) + "</td>" +
+        '<td class="num">' + M.fmtHM(st.total) + "</td>" +
+        '<td class="num ' + (st.diag ? st.diag.cls : "") + '">' + (st.perHourWith != null ? M.fmtMoney(st.perHourWith) + "/h" : "—") +
+        (st.perHourWithout != null ? '<div class="muted small">só mensalidade ' + M.fmtMoney(st.perHourWithout) + "/h</div>" : "") + "</td>" +
+        '<td class="num">' + st.used + " usada(s) · " + st.includedGranted + " incluída(s)" +
+        (st.extras ? '<div class="is-bad small">' + st.extras + " extra(s) · " + M.fmtMoney(st.extrasValue) + "</div>" : "") + "</td>" +
+        '<td class="num">' + editBtn("fixedClients", c.id) +
+        '<button type="button" class="btn btn-sm" data-rt-action="open-fixed" data-id="' + attr(c.id) + '">Abrir</button> ' +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-delete" data-id="' + attr(c.id) + '" data-name="' + attr(c.name) + '">Excluir</button></td></tr>';
+    }).join("");
+    return '<div class="head"><h1>Clientes fixos</h1></div>' +
+      '<div class="card"><h2>Novo cliente fixo</h2>' + fixedForm("rt-new-fc", null, "fixed-add", "Adicionar cliente fixo") + "</div>" +
+      '<div class="card"><h2>Clientes</h2>' + selToolbar("fixedClients") +
+      '<div class="rt-table-wrap"><table class="table"><thead><tr>' + selHead("fixedClients") +
+      '<th>Cliente</th><th class="num">Valor mensal</th><th>Escopo entregue (mês)</th><th class="num">Tempo no mês</th><th class="num">Hora real</th><th class="num">Alterações</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7" class="muted table-empty">Nenhum cliente fixo cadastrado ainda.</td></tr>') +
+      '</tbody></table></div><p class="muted small">Excluir um cliente fixo apaga também os registros de tempo, entregas e alterações dele.</p></div>';
+  }
+  function viewFixedClient(r) {
+    var d = data();
+    var client = fixedClientById(r.key);
+    var back = '<a class="back" href="#/clientes-fixos">‹ Clientes fixos</a>';
+    if (!client) return back + '<div class="card"><h2>Cliente fixo não encontrado</h2></div>';
+    var now = new Date();
+    var ym = (r.q && r.q.month) || ymKey(now.getFullYear(), now.getMonth());
+    var parts = ym.split("-");
+    var y = Number(parts[0]) || now.getFullYear();
+    var m = (Number(parts[1]) || now.getMonth() + 1) - 1;
+    if (ym > ymKey(now.getFullYear(), now.getMonth())) { y = now.getFullYear(); m = now.getMonth(); ym = ymKey(y, m); }
+    var prev = shiftMonth({ y: y, m: m }, -1);
+    var next = shiftMonth({ y: y, m: m }, 1);
+    var isCurrent = ym === ymKey(now.getFullYear(), now.getMonth());
+    var events = fixedEvents();
+    var st = fixedStats(client, y, m, d.segments, events);
+    var monthName = cap(fmtMonth.format(new Date(y, m, 1)));
+    var head = back + '<div class="head"><h1>' + esc(client.name) + '</h1><span class="pill">' +
+      esc(FIXED_STATUS[client.status || "ativo"] || client.status) + '</span><span class="spacer"></span>' +
+      '<div class="cal-nav"><button type="button" class="icon-btn" data-rt-action="fixed-month" data-id="' + attr(client.id) + '" data-month="' + ymKey(prev.y, prev.m) + '" aria-label="Mês anterior">‹</button>' +
+      '<strong>' + esc(monthName) + '</strong>' +
+      '<button type="button" class="icon-btn" data-rt-action="fixed-month" data-id="' + attr(client.id) + '" data-month="' + ymKey(next.y, next.m) + '" aria-label="Próximo mês"' + (isCurrent ? " disabled" : "") + ">›</button></div>" +
+      '<input type="month" class="input input-sm" style="width:170px" data-fc-month="' + attr(client.id) + '" value="' + ym + '" max="' + ymKey(now.getFullYear(), now.getMonth()) + '"></div>';
+    var lv = st.levels;
+    var stats = '<div class="rt-stats rt-stats-4">' +
+      statPill("Hora real (com extras)", st.perHourWith != null ? M.fmtMoney(st.perHourWith) + "/h" : "—",
+        st.diag ? '<span class="' + st.diag.cls + '">' + esc(st.diag.label) + "</span>" : "Sem tempo neste mês") +
+      statPill("Hora real (só mensalidade)", st.perHourWithout != null ? M.fmtMoney(st.perHourWithout) + "/h" : "—",
+        M.fmtMoney(st.monthly) + "/mês" + (client.dueDay ? " · vence dia " + client.dueDay : "")) +
+      statPill("Tempo total", M.fmtHM(st.total),
+        lv ? "Piso " + M.fmtMoney(lv.piso) + "/h · saudável " + M.fmtMoney(lv.saudavel) + "/h · ideal " + M.fmtMoney(lv.ideal) + "/h" : "Preencha Custos para o diagnóstico") +
+      statPill("Alterações extras", st.extras + " · " + M.fmtMoney(st.extrasValue),
+        "Extra = " + numVal(st.extraPercent) + "% do mensal (" + M.fmtMoney(st.extraUnit) + " cada)") +
+      "</div>";
+    var editCard = isEditing("fixedClientDetail", client.id)
+      ? '<div class="card"><h2>Editar cadastro</h2>' + fixedForm("rt-edit-fc", client, "fixed-save", "Salvar cliente") + "</div>"
+      : '<div class="card"><h2>Cadastro</h2><p class="muted">' +
+        esc((client.scope || []).map(function (it) { return it.name + " " + (Number(it.qty) || 0) + "/mês"; }).join(" · ") || "Sem escopo") +
+        " · " + (Number(client.alterationsPerDelivery) || 0) + " alteração(ões) incluída(s) por entrega · extra " +
+        numVal(st.extraPercent) + "% do mensal" + (client.ruleText ? " · " + esc(client.ruleText) : "") +
+        '</p><button type="button" class="btn btn-sm" data-rt-action="edit-start" data-list="fixedClientDetail" data-id="' + attr(client.id) + '">Editar</button></div>';
+    var typeRows = ["criacao", "ajuste", "reuniao"].map(function (t) {
+      var sec = st.byType[t] || 0;
+      var pct = st.total > 0 ? Math.round(sec / st.total * 100) : 0;
+      return '<div class="b-row"><span>' + ACTIVITY_LABEL[t] + '</span><span class="b-bar"><span style="width:' +
+        (st.total > 0 ? (sec / st.total * 100).toFixed(1) : 0) + '%;background:var(--primary)"></span></span>' +
+        '<span class="b-val">' + M.fmtHM(sec) + " · " + pct + "%</span></div>";
+    }).join("");
+    var scopeRows = (client.scope || []).map(function (it) {
+      var done = st.deliveredByItem[it.id] || st.deliveredByItem[it.name] || 0;
+      var qty = Number(it.qty) || 0;
+      var over = qty > 0 && done > qty;
+      return '<div class="opt"><div class="opt-text"><div class="opt-title">' + esc(it.name) + " — " + done + "/" + qty +
+        (over ? ' <span class="pill is-bad">+' + (done - qty) + " além do escopo</span>" : "") + "</div>" +
+        '<div class="b-bar" style="margin-top:8px"><span style="width:' + (qty > 0 ? Math.min(100, done / qty * 100) : 0) + '%;background:' + (over ? "#FB3640" : "var(--primary)") + '"></span></div></div>' +
+        '<button type="button" class="btn btn-sm" data-rt-action="fixed-scope-minus" data-id="' + attr(client.id) + '" data-item="' + attr(it.id || it.name) + '" data-month="' + ym + '" aria-label="Tirar entrega">−</button>' +
+        '<button type="button" class="btn btn-sm" data-rt-action="fixed-scope-plus" data-id="' + attr(client.id) + '" data-item="' + attr(it.id || it.name) + '" data-month="' + ym + '" aria-label="Registrar entrega">+ entrega</button></div>';
+    }).join("") || '<p class="muted">Nenhum item de escopo. Edite o cadastro para adicionar.</p>';
+    var deliveryRows = st.deliveries.slice().sort(function (a, b) { return b.at - a.at; }).map(function (ev) {
+      var ds = deliveryStatus(ev, events);
+      var when = fmtShortDay.format(new Date(ev.at)) + " " + hhmm(ev.at);
+      var until = fmtShortDay.format(new Date(ev.at + 24 * 3600000)) + " " + hhmm(ev.at + 24 * 3600000);
+      return '<div class="opt"><div class="opt-text"><div class="opt-title">' + esc(ev.scopeItemName || "Entrega") +
+        ' <span class="pill ' + ds.cls + '">' + esc(ds.label) + "</span></div>" +
+        '<div class="opt-sub">Entregue em ' + when + (ds.id === "aguardando" ? " · janela até " + until : "") +
+        " · " + (ev.origin === "timer" ? "pelo timer" : "manual") + "</div></div>" +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-delivery-delete" data-event="' + attr(ev.id) + '">Excluir entrega</button></div>';
+    }).join("") || '<p class="muted">Nenhuma entrega registrada neste mês.</p>';
+    var altCard = '<div class="card"><h2>Alterações</h2>' +
+      '<p>Usadas: <strong>' + st.used + "</strong> · incluídas concedidas no mês: <strong>" + st.includedGranted +
+      "</strong> (" + (Number(client.alterationsPerDelivery) || 0) + " por entrega) · incluídas usadas: <strong>" + st.includedUsed +
+      '</strong> · extras: <strong class="' + (st.extras ? "is-bad" : "") + '">' + st.extras + "</strong> · a cobrar: <strong>" +
+      M.fmtMoney(st.extrasValue) + "</strong> (" + numVal(st.extraPercent) + "% de " + M.fmtMoney(st.monthly) + " = " +
+      M.fmtMoney(st.extraUnit) + " por extra)</p>" +
+      (client.ruleText ? '<p class="muted small">Regra: ' + esc(client.ruleText) + "</p>" : "") +
+      '<button type="button" class="btn btn-sm" data-rt-action="fixed-alteration-add" data-id="' + attr(client.id) + '" data-month="' + ym + '">+ Registrar alteração</button></div>';
+    var scopeOpts = (client.scope || []).map(function (it) {
+      return '<option value="' + attr(it.id || it.name) + '">' + esc(it.name) + "</option>";
+    }).join("");
+    var deliveryOpts = st.allDeliveries.slice().sort(function (a, b) { return b.at - a.at; }).slice(0, 20).map(function (ev) {
+      var ds = deliveryStatus(ev, events);
+      return '<option value="' + attr(ev.id) + '">' + esc(ev.scopeItemName || "Entrega") + " · " +
+        fmtShortDay.format(new Date(ev.at)) + " " + hhmm(ev.at) + " · " + esc(ds.label) + "</option>";
+    }).join("");
+    var today = M.dayKey(Date.now());
+    var manual = '<div class="card"><h2>Lançamento manual</h2><div class="rt-form-grid">' +
+      '<label class="rt-field"><span>Data</span><input id="rt-fc-manual-date" type="date" class="input" value="' + today + '" max="' + today + '"></label>' +
+      '<label class="rt-field"><span>Hora de início</span><input id="rt-fc-manual-time" type="time" class="input" value="09:00"></label>' +
+      '<label class="rt-field"><span>Duração (minutos)</span><input id="rt-fc-manual-min" class="input" inputmode="numeric" placeholder="Ex.: 40"></label>' +
+      '<label class="rt-field"><span>Tipo de atividade</span><select id="rt-fc-manual-type" class="select">' +
+      ["criacao", "ajuste", "reuniao"].map(function (t) { return '<option value="' + t + '">' + ACTIVITY_LABEL[t] + "</option>"; }).join("") + "</select></label>" +
+      '<label class="rt-field"><span>Item entregue (criação)</span><select id="rt-fc-manual-item" class="select">' + scopeOpts + "</select></label>" +
+      '<label class="rt-field"><span>Entrega da alteração (ajuste)</span><select id="rt-fc-manual-delivery" class="select"><option value="">Sem entrega vinculada</option>' + deliveryOpts + "</select></label>" +
+      '<div class="rt-field rt-span2"><span>Marcar também</span><span class="rt-checks">' +
+      '<label><input type="checkbox" id="rt-fc-manual-is-delivery"> Isso entregou o item acima (abre janela de 24h)</label>' +
+      '<label><input type="checkbox" id="rt-fc-manual-is-alteration"> Isso foi uma alteração pedida pelo cliente</label></span></div>' +
+      '</div><button type="button" class="btn btn-primary" data-rt-action="fixed-manual-add" data-id="' + attr(client.id) + '">Lançar atividade</button></div>';
+    var actRows = st.activities.slice().sort(function (a, b) { return b.s0 - a.s0; }).map(function (s) {
+      var evD = events.find(function (e) { return e.kind === "delivery" && e.segmentId === s.id; });
+      var evA = events.find(function (e) { return e.kind === "alteration" && e.segmentId === s.id; });
+      if (isEditing("fixedActivities", s.id)) {
+        return '<tr class="rt-editing-row"><td colspan="6"><div class="rt-form-grid">' +
+          '<label class="rt-field"><span>Data</span><input id="rt-act-date" type="date" class="input" value="' + M.dayKey(s.s0) + '"></label>' +
+          '<label class="rt-field"><span>Início</span><input id="rt-act-start" type="time" class="input" value="' + hhmm(s.s0) + '"></label>' +
+          '<label class="rt-field"><span>Fim</span><input id="rt-act-end" type="time" class="input" value="' + hhmm(s.s1) + '"></label>' +
+          '<label class="rt-field"><span>Tipo</span><select id="rt-act-type" class="select">' +
+          ["criacao", "ajuste", "reuniao"].map(function (t) { return '<option value="' + t + '"' + (s.activityType === t ? " selected" : "") + ">" + ACTIVITY_LABEL[t] + "</option>"; }).join("") + "</select></label>" +
+          '<label class="rt-field"><span>Entrega vinculada</span><select id="rt-act-item" class="select"><option value="">Nenhuma</option>' +
+          (client.scope || []).map(function (it) { return '<option value="' + attr(it.id || it.name) + '"' + (evD && (evD.scopeItemId === it.id || evD.scopeItemName === it.name) ? " selected" : "") + ">" + esc(it.name) + "</option>"; }).join("") + "</select></label>" +
+          '<div class="rt-field"><span>Alteração pedida</span><span class="rt-checks"><label><input type="checkbox" id="rt-act-alteration"' + (evA ? " checked" : "") + "> Foi alteração do cliente</label></span></div>" +
+          '</div><button type="button" class="btn btn-sm btn-primary" data-rt-action="fixed-activity-save" data-id="' + attr(s.id) + '" data-client="' + attr(client.id) + '">Salvar</button> ' +
+          '<button type="button" class="btn btn-sm" data-rt-action="edit-cancel">Cancelar</button></td></tr>';
+      }
+      var link = evD ? "Entrega: " + esc(evD.scopeItemName || "") : evA ? (st.extraById[evA.id] ? "Alteração extra" : "Alteração incluída") : "—";
+      return "<tr><td>" + fmtShortDay.format(new Date(s.s0)) + '</td><td>' + esc(ACTIVITY_LABEL[s.activityType] || s.activityType || "—") +
+        '</td><td class="muted">' + hhmm(s.s0) + " – " + hhmm(s.s1) + '</td><td class="num">' + M.fmtHM((s.s1 - s.s0) / 1000) +
+        "</td><td>" + link + '</td><td class="num">' + editBtn("fixedActivities", s.id) +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-activity-delete" data-id="' + attr(s.id) + '">Excluir</button></td></tr>';
+    }).join("");
+    var acts = '<div class="card"><h2>Atividades do mês</h2><div class="rt-table-wrap"><table class="table"><thead><tr>' +
+      '<th>Data</th><th>Tipo</th><th>Horário</th><th class="num">Duração</th><th>Vínculo</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (actRows || '<tr><td colspan="6" class="muted table-empty">Nenhuma atividade neste mês. Use o timer (destino Cliente fixo) ou o lançamento manual.</td></tr>') +
+      "</tbody></table></div></div>";
+    var histMonths = [];
+    var cursor = { y: now.getFullYear(), m: now.getMonth() };
+    for (var i = 0; i < 24; i += 1) {
+      var key = ymKey(cursor.y, cursor.m);
+      if (client.startMonth && key < client.startMonth) break;
+      histMonths.push({ y: cursor.y, m: cursor.m });
+      cursor = shiftMonth(cursor, -1);
+    }
+    var histRows = histMonths.map(function (mm) {
+      var hs = fixedStats(client, mm.y, mm.m, d.segments, events);
+      return "<tr><td>" + esc(cap(fmtMonth.format(new Date(mm.y, mm.m, 1)))) + '</td><td class="num">' + M.fmtMoney(hs.monthly) +
+        '</td><td class="num">' + M.fmtHM(hs.total) + '</td><td class="num">' + (hs.perHourWith != null ? M.fmtMoney(hs.perHourWith) + "/h" : "—") +
+        "</td><td>" + scopeSummary(client, hs) + '</td><td class="num">' + hs.extras + " · " + M.fmtMoney(hs.extrasValue) + "</td></tr>";
+    }).join("");
+    var hist = '<div class="card"><h2>Histórico mês a mês</h2><div class="rt-table-wrap"><table class="table"><thead><tr>' +
+      '<th>Mês</th><th class="num">Valor mensal</th><th class="num">Tempo</th><th class="num">Hora real</th><th>Escopo entregue</th><th class="num">Extras</th></tr></thead><tbody>' +
+      histRows + "</tbody></table></div></div>";
+    return head + stats + editCard +
+      '<div class="grid two"><div class="card"><h2>Tempo por tipo</h2><div class="bars">' + typeRows + "</div></div>" +
+      '<div class="card"><h2>Escopo entregue</h2>' + scopeRows + "</div></div>" +
+      '<div class="card"><h2>Entregas e janela de 24h</h2>' + deliveryRows + "</div>" +
+      altCard + manual + acts + hist;
+  }
+
   function viewSummary() {
     var d = data();
     var list = window.TTLocal ? window.TTLocal.projects() : [];
     var year = new Date().getFullYear();
     var months = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+    var fClients = fixedClients();
+    var fEvents = fixedEvents();
+    var fixedYear = 0;
     var rows = months.map(function(label, m){
       var secs = 0, active = {};
       d.segments.forEach(function(sg){
         var dt = new Date(sg.start);
         if (dt.getFullYear() === year && dt.getMonth() === m) { secs += (new Date(sg.end)-dt)/1000; if (sg.project) active[sg.project.key] = true; }
       });
-      var billed = list.reduce(function(acc,p){ return acc + (active[p.key] ? (M.chargedOf(d.state,p.key)||0) : 0); },0);
+      var fixedMonth = fClients.reduce(function(acc,c){ return acc + fixedRevenueMonth(c, year, m, d.segments, fEvents); },0);
+      fixedYear += fixedMonth;
+      var billed = list.reduce(function(acc,p){ return acc + (!p.clientKey && active[p.key] ? (M.chargedOf(d.state,p.key)||0) : 0); },0) + fixedMonth;
       var cost = monthlyTotal();
       var result = billed - cost;
       var perHour = secs > 0 ? billed/(secs/3600) : null;
       return '<tr><td class="name">'+label+'</td><td class="num">'+M.fmtHM(secs)+'</td><td class="num">'+M.fmtMoney(billed)+'</td><td class="num">'+M.fmtMoney(cost)+'</td><td class="num">'+M.fmtMoney(result)+'</td><td class="num">'+(perHour!=null?M.fmtMoney(perHour)+'/h':'—')+'</td></tr>';
     }).join("");
-    var totalBilled = list.reduce(function(acc,p){ return acc + (M.chargedOf(d.state,p.key)||0); },0);
+    var totalBilled = list.reduce(function(acc,p){ return acc + (p.clientKey ? 0 : (M.chargedOf(d.state,p.key)||0)); },0) + fixedYear;
     var totalSecs = d.segments.reduce(function(acc,sg){ return acc + (new Date(sg.end)-new Date(sg.start))/1000; },0);
     return '<div class="head"><h1>Resumo '+year+'</h1></div>' +
     '<div class="card"><h2>Ano até agora</h2>' +
-    '<div class="opt"><div class="opt-text"><div class="opt-title">Faturado em projetos</div><div class="opt-sub">Soma do quanto você cobrou nos projetos cadastrados.</div></div><div class="big-money">'+M.fmtMoney(totalBilled)+'</div></div>' +
+    '<div class="opt"><div class="opt-text"><div class="opt-title">Faturado (projetos + clientes fixos)</div><div class="opt-sub">Projetos avulsos pelo quanto você cobrou; clientes fixos pela mensalidade dos meses ativos mais alterações extras.</div></div><div class="big-money">'+M.fmtMoney(totalBilled)+'</div></div>' +
+    '<div class="opt"><div class="opt-text"><div class="opt-title">Clientes fixos no ano</div><div class="opt-sub">Mensalidades de clientes ativos (a partir do início do contrato) + alterações extras.</div></div><div class="big-money">'+M.fmtMoney(fixedYear)+'</div></div>' +
     '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo editando</div></div><div class="big-money">'+M.fmtHM(totalSecs)+'</div></div>' +
     '<div class="opt"><div class="opt-text"><div class="opt-title">Sua hora média real</div><div class="opt-sub">Faturado ÷ tempo editado. Compare com piso, saudável e ideal em Custos.</div></div><div class="big-money">'+(totalSecs>0?M.fmtMoney(totalBilled/(totalSecs/3600))+'/h':'—')+'</div></div></div>' +
     '<div class="card"><h2>Mês a mês</h2><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Faturado</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>'+rows+'</tbody></table>' +
-    '<p class="muted small">Faturado do mês soma o valor cobrado dos projetos com tempo editado naquele mês. Custo mensal é o total completo de Custos: operação, pró-labore e depreciação.</p></div>';
+    '<p class="muted small">Faturado do mês soma o valor cobrado dos projetos avulsos com tempo naquele mês, mais a mensalidade dos clientes fixos ativos naquele mês e as alterações extras deles. Tempo do mês inclui criação, ajuste e reunião de cliente fixo. Custo mensal é o total completo de Custos: operação, pró-labore e depreciação.</p></div>';
   }
 
 
@@ -1594,7 +1942,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.2.0. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.0. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
@@ -1623,7 +1971,7 @@
       var t = String(v == null ? "" : v);
       return /[";\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
     };
-    var lines = [["Data", "Início", "Fim", "Minutos", "Projeto", "Vídeo", "Sequência aberta", "Etapa", "Como a etapa foi definida", "Onde"].join(";")];
+    var lines = [["Data", "Início", "Fim", "Minutos", "Projeto", "Vídeo", "Sequência aberta", "Etapa", "Como a etapa foi definida", "Onde", "Cliente fixo", "Tipo de atividade"].join(";")];
     var BY = { auto: "automático", manual: "escolhida", plugin: "plugin", hand: "ajustada à mão" };
     var WHERE = { premiere: "Premiere", "after-effects": "After Effects", outside: "fora do Premiere" };
     d.segments.forEach(function (s) {
@@ -1640,6 +1988,8 @@
           stg ? stg.label : "",
           BY[s.stageBy] || "",
           WHERE[s.where] || "",
+          s.clientKey ? ((fixedClientById(s.clientKey) || {}).name || "") : "",
+          s.activityType ? (ACTIVITY_LABEL[s.activityType] || s.activityType) : "",
         ]
           .map(cell)
           .join(";"),
@@ -1909,7 +2259,7 @@
     var r = route();
     document.querySelectorAll("[data-nav]").forEach(function (a) {
       var n = a.getAttribute("data-nav");
-      a.classList.toggle("is-on", n === r.name || (n === "overview" && r.name === "project"));
+      a.classList.toggle("is-on", n === r.name || (n === "overview" && r.name === "project") || (n === "fixedClients" && r.name === "fixedClient"));
     });
     if (S.unauthorized) {
       view.innerHTML =
@@ -1922,7 +2272,7 @@
         : '<p class="loading">Carregando…</p>';
       return;
     }
-    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans") && !force) return;
+    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient") && !force) return;
     var html;
     if (r.name === "projects") html = viewProjects();
     else if (r.name === "costs") html = viewCosts();
@@ -1931,6 +2281,8 @@
     else if (r.name === "services") html = viewServices();
     else if (r.name === "summary") html = viewSummary();
     else if (r.name === "plans") html = viewPlans();
+    else if (r.name === "fixedClients") html = viewFixedClients();
+    else if (r.name === "fixedClient") html = viewFixedClient(r);
     else if (r.name === "project") html = viewProject(r);
     else if (r.name === "day") html = viewDay(r);
     else if (r.name === "options") html = viewOptions();

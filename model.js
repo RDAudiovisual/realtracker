@@ -468,7 +468,7 @@
 
   function baseCopy(seg) {
     var out = {};
-    ["type", "project", "video", "open", "stage", "stageBy", "where", "device", "user"].forEach(function (k) {
+    ["type", "project", "video", "open", "stage", "stageBy", "where", "device", "user", "clientKey", "activityType", "deliverable", "alteration"].forEach(function (k) {
       if (seg[k] !== undefined) out[k] = seg[k];
     });
     out.type = seg.type || "segment";
@@ -607,6 +607,8 @@
           sameKey(last.project, s.project) &&
           sameKey(last.video, s.video) &&
           (type === "idle" || last.stage === s.stage) &&
+          (last.activityType || "") === (s.activityType || "") &&
+          (last.clientKey || "") === (s.clientKey || "") &&
           s.s0 - last.s1 <= gap
         ) {
           last.parts.push(s);
@@ -625,6 +627,8 @@
           video: s.video,
           open: s.open,
           stage: s.stage,
+          clientKey: s.clientKey,
+          activityType: s.activityType,
           s0: s.s0,
           s1: s.s1,
           sec: (s.s1 - s.s0) / 1000,
@@ -721,6 +725,8 @@
     countInAE: "Contar no After Effects",
     autoStage: "Descobrir a etapa sozinho",
     own: "Sequência como vídeo próprio",
+    fixedClients: "Clientes fixos",
+    fixedClientEvents: "Entregas e alterações de clientes fixos",
     ignore: "Não contar a sequência",
   };
 
@@ -781,6 +787,7 @@
   var STAGE_BY = ["auto", "manual", "plugin", "hand"];
   var WHERE = ["premiere", "after-effects", "outside"];
   var SCOPES = ["user", "project", "video", "sequence"];
+  var ACTIVITY_TYPES = ["criacao", "ajuste", "reuniao"];
   var ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
   function isIso(v) {
@@ -804,6 +811,10 @@
     if (isIso(r.start) && isIso(r.end) && !(Date.parse(r.end) > Date.parse(r.start))) out.push(p + "end<=start");
     if (r.type !== "idle" && r.stageBy != null && STAGE_BY.indexOf(r.stageBy) === -1) out.push(p + "stageBy");
     if (r.where != null && WHERE.indexOf(r.where) === -1) out.push(p + "where");
+    if (r.activityType != null && ACTIVITY_TYPES.indexOf(r.activityType) === -1) out.push(p + "activityType");
+    if (r.clientKey != null && (typeof r.clientKey !== "string" || !r.clientKey || r.clientKey.length > 200)) out.push(p + "clientKey");
+    if (r.deliverable != null && typeof r.deliverable !== "string") out.push(p + "deliverable");
+    if (r.alteration != null && typeof r.alteration !== "boolean") out.push(p + "alteration");
     ["outsideSec", "aeSec"].forEach(function (k) {
       if (r[k] != null && !(typeof r[k] === "number" && r[k] >= 0)) out.push(p + k);
     });
@@ -898,7 +909,8 @@
           a > 0 &&
           b > a &&
           b - a < 1000 * 60 * 60 * 48 &&
-          (!s.stage || STAGE_BY_ID[s.stage])
+          (!s.stage || STAGE_BY_ID[s.stage]) &&
+          (s.activityType == null || ACTIVITY_TYPES.indexOf(s.activityType) !== -1)
         );
       });
     }
@@ -909,6 +921,7 @@
     SCHEMA: SCHEMA,
     STAGES: STAGES,
     STAGE_BY_ID: STAGE_BY_ID,
+    ACTIVITY_TYPES: ACTIVITY_TYPES,
     SETTINGS_DEFAULTS: SETTINGS_DEFAULTS,
     uuid: uuid,
     iso: iso,

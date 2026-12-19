@@ -36,6 +36,21 @@ function saveTimer() {
     return timer && timer.phase === "break" ? metaNum("breakMinutes", 15) * 60000 : metaNum("workMinutes", 45) * 60000;
   }
   function refProject(p) { return { key: p.key, name: p.name }; }
+  var ACTIVITY_STAGE = { criacao: "montagem", ajuste: "revisao", reuniao: "organizacao" };
+  function isClientKey(k) { return typeof k === "string" && k.indexOf("client:") === 0; }
+  function metaLatest(field) {
+    var recs = records.filter(function(r){ return r.type === "meta" && r.scope === "user" && r.key === "me" && r.field === field; });
+    return recs.length ? recs[recs.length - 1].value : undefined;
+  }
+  function parseJsonList(v) { try { var x = typeof v === "string" ? JSON.parse(v) : v; return Array.isArray(x) ? x : []; } catch(e) { return []; } }
+  function fixedClients() { return parseJsonList(metaLatest("fixedClients")); }
+  function fixedEvents() { return parseJsonList(metaLatest("fixedClientEvents")); }
+  function setMetaRecord(field, value) {
+    return addRecords([{ v: M.SCHEMA, id: M.uuid(), type: "meta", at: new Date().toISOString(),
+      device: "local-mac", user: "", tz: M.timeZone(), scope: "user", key: "me", field: field, value: value }]);
+  }
+  function saveFixedClients(list) { return setMetaRecord("fixedClients", JSON.stringify(list || [])); }
+  function saveFixedEvents(list) { return setMetaRecord("fixedClientEvents", JSON.stringify(list || [])); }
   var audioContext = null;
   function primeAudio() {
     try {
@@ -62,23 +77,32 @@ function saveTimer() {
       });
     } catch (_) {}
   }
-  function addSegment(start, end, project, stage) {
-    if (!project || !(end > start)) return;
+  function addSegment(start, end, project, stage, extra) {
+    if (!project || !(end > start)) return null;
     var rec = {
       v: M.SCHEMA, id: M.uuid(), type: "segment", at: new Date().toISOString(),
       device: "local-mac", user: "", tz: M.timeZone(),
       project: refProject(project), video: M.generalVideo(project), stage: stage || "montagem", stageBy: "manual",
       where: "outside", start: M.iso(start), end: M.iso(end)
     };
-    if (!M.validateRecord(rec).length) { records.push(rec); knownIds[rec.id] = true; saveRecords(); }
+    if (extra && extra.clientKey) rec.clientKey = extra.clientKey;
+    if (extra && extra.activityType) rec.activityType = extra.activityType;
+    if (!M.validateRecord(rec).length) { records.push(rec); knownIds[rec.id] = true; saveRecords(); return rec.id; }
+    return null;
+  }
+  function timerExtra() {
+    return timer && timer.clientKey ? { clientKey: timer.clientKey, activityType: timer.activityType || "criacao" } : null;
   }
   function advance(shouldBeep) {
     if (!timer || !timer.active || timer.paused) return;
+    // Reunião nunca pausa sozinha: sem ciclo trabalho/pausa, conta contínuo até encerrar/pausar à mão.
+    if (timer.activityType === "reuniao") return;
     var now = Date.now(), loops = 0, sounded = false;
     while (now >= timer.phaseStart + duration() && loops++ < 1000) {
       var edge = timer.phaseStart + duration();
       if (timer.phase === "work") {
-        addSegment(timer.currentStart || timer.phaseStart, edge, timer.project, timer.stage);
+        var sid = addSegment(timer.currentStart || timer.phaseStart, edge, timer.project, timer.stage, timerExtra());
+        if (sid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(sid); }
         timer.phase = "break"; timer.currentStart = null;
       } else {
         timer.phase = "work"; timer.currentStart = edge;
@@ -102,7 +126,7 @@ function saveTimer() {
     });
 
     derived.forEach(function (p) {
-      if (!p || !p.key) return;
+      if (!p || !p.key || isClientKey(p.key)) return; // cliente fixo não é projeto avulso
 
       if (!byKey[p.key]) {
         byKey[p.key] = p;
@@ -121,8 +145,18 @@ function saveTimer() {
 
     return list;
   }
-  function start(project, stage) {
-    if (!project || !project.name) return { ok:false, error:"Escolha ou crie um projeto." };
+  function start(project, stage, opts) {
+    opts = opts || {};
+    if (!project || !project.name) return { ok:false, error:"Escolha ou crie um projeto ou cliente fixo." };
+    var clientKey = opts.clientKey || project.clientKey || null;
+    var activityType = opts.activityType || project.activityType || null;
+    if (clientKey) {
+      var client = fixedClients().find(function(c){ return c.id === clientKey; });
+      if (!client) return { ok:false, error:"Cliente fixo não encontrado." };
+      if (client.status === "encerrado") return { ok:false, error:"Este cliente fixo está encerrado." };
+      if (M.ACTIVITY_TYPES.indexOf(activityType) === -1) activityType = "criacao";
+      stage = ACTIVITY_STAGE[activityType];
+    }
 
     var registered = projectList().find(function(p) {
       return p.key === project.key;
@@ -134,7 +168,7 @@ function saveTimer() {
 
     if (timer && timer.active) return { ok:false, error:"Já existe um timer ativo." };
     var now = Date.now();
-    timer = { active:true, paused:false, phase:"work", phaseStart:now, currentStart:now, remainingMs:45*60000, project:project, stage:stage || "montagem", createdAt:now };
+    timer = { active:true, paused:false, phase:"work", phaseStart:now, currentStart:now, remainingMs:45*60000, project:project, stage:stage || "montagem", createdAt:now, clientKey:clientKey, activityType:clientKey ? activityType : null, segmentIds:[] };
     saveTimer(); primeAudio(); return {ok:true};
   }
   function pause() {
@@ -142,7 +176,7 @@ function saveTimer() {
     var now = Date.now();
     if (!timer.paused) {
       advance(false);
-      if (timer.phase === "work" && timer.currentStart && now > timer.currentStart) addSegment(timer.currentStart, now, timer.project, timer.stage);
+      if (timer.phase === "work" && timer.currentStart && now > timer.currentStart) { var psid = addSegment(timer.currentStart, now, timer.project, timer.stage, timerExtra()); if (psid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(psid); } }
       timer.remainingMs = Math.max(0, duration() - (now - timer.phaseStart));
       timer.paused = true; timer.pausedAt = now; timer.currentStart = null;
     } else {
@@ -154,16 +188,21 @@ function saveTimer() {
   function stop() {
     if (!timer || !timer.active) return;
     var now = Date.now(); advance(false);
-    if (timer.active && !timer.paused && timer.phase === "work" && timer.currentStart && now > timer.currentStart) addSegment(timer.currentStart, now, timer.project, timer.stage);
-    timer.active = false; timer.paused = false; timer.currentStart = null; saveTimer(); return live();
+    if (timer.active && !timer.paused && timer.phase === "work" && timer.currentStart && now > timer.currentStart) { var ssid = addSegment(timer.currentStart, now, timer.project, timer.stage, timerExtra()); if (ssid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(ssid); } }
+    var info = { project: timer.project, clientKey: timer.clientKey || null, activityType: timer.activityType || null,
+      segmentIds: (timer.segmentIds || []).slice(), startedAt: timer.createdAt || null, endedAt: now };
+    timer.active = false; timer.paused = false; timer.currentStart = null; saveTimer();
+    var out = live(); out.stopped = info; return out;
   }
   function changeStage(stage) {
-    if (!M.STAGE_BY_ID[stage]) return;
+    var isType = M.ACTIVITY_TYPES.indexOf(stage) !== -1;
+    if (!isType && !M.STAGE_BY_ID[stage]) return;
     if (timer && timer.active) {
       advance(false);
       var now = Date.now();
-      if (!timer.paused && timer.phase === "work" && timer.currentStart && now > timer.currentStart) addSegment(timer.currentStart, now, timer.project, timer.stage);
-      timer.stage = stage;
+      if (!timer.paused && timer.phase === "work" && timer.currentStart && now > timer.currentStart) { var csid = addSegment(timer.currentStart, now, timer.project, timer.stage, timerExtra()); if (csid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(csid); } }
+      if (isType && timer.clientKey) { timer.activityType = stage; timer.stage = ACTIVITY_STAGE[stage]; timer.phase = "work"; timer.phaseStart = now; }
+      else timer.stage = stage;
       if (!timer.paused && timer.phase === "work") timer.currentStart = now;
       saveTimer();
     }
@@ -173,7 +212,7 @@ function saveTimer() {
     var resolvedState = resolved(), now = Date.now();
     var active = timer && timer.active, project = active ? timer.project : null;
     var phase = active ? timer.phase : "work";
-    var remain = active ? (timer.paused ? timer.remainingMs : Math.max(0, duration() - (now - timer.phaseStart))) : 45*60000;
+    var remain = active ? (timer.paused ? timer.remainingMs : timer.activityType === "reuniao" ? Math.max(0, now - (timer.createdAt || timer.phaseStart)) : Math.max(0, duration() - (now - timer.phaseStart))) : 45*60000;
     var video = project ? M.generalVideo(project) : null;
     var all = M.summarize(resolvedState.segments, {});
     var ptotal = project ? (all.byProject[project.key] ? all.byProject[project.key].total : 0) : 0;
@@ -182,7 +221,8 @@ function saveTimer() {
     var openSegment = null;
     if (runningMs > 0 && project) openSegment = {
       v:M.SCHEMA, id:"live:"+project.key, type:"segment", at:new Date(now).toISOString(), device:"local-mac", user:"", tz:M.timeZone(),
-      project:refProject(project), video:video, stage:timer.stage, stageBy:"manual", where:"outside", start:M.iso(timer.currentStart), end:M.iso(now)
+      project:refProject(project), video:video, stage:timer.stage, stageBy:"manual", where:"outside", start:M.iso(timer.currentStart), end:M.iso(now),
+      clientKey: timer.clientKey || undefined, activityType: timer.activityType || undefined
     };
     var day = M.startOfDay(now), today = M.summarize(resolvedState.segments,{from:day}).total;
     if (runningMs && timer.currentStart >= day) today += runningMs/1000; else if (runningMs) today += Math.max(0,now-day)/1000;
@@ -196,7 +236,7 @@ function saveTimer() {
       totals:{video:vtotal+runningMs/1000, project:ptotal+runningMs/1000, today:today}, videoStages:stages,
       money:money, goal:money && money.status, settings:M.settings(resolvedState,"me"), manualPause:Boolean(active && timer.paused),
       sync:{status:"off",pending:0,lastAt:0}, access:true, user:"local", at:now,
-      localTimer: {active:Boolean(active),paused:Boolean(active&&timer.paused),phase:phase,remainingMs:remain,project:project,stage:active?timer.stage:"montagem"}
+      localTimer: {active:Boolean(active),paused:Boolean(active&&timer.paused),phase:phase,remainingMs:remain,project:project,stage:active?timer.stage:"montagem",clientKey:active?(timer.clientKey||null):null,activityType:active?(timer.activityType||null):null,createdAt:active?(timer.createdAt||null):null,currentStart:active?(timer.currentStart||null):null}
     };
   }
   function addRecords(incoming) {
@@ -244,7 +284,8 @@ function saveTimer() {
     stop: stop,
     changeStage: changeStage,
 
-    createProject: function(name, charged) {
+    createProject: function(name, charged, opts) {
+      opts = opts || {};
       name = String(name || "").trim();
       if (!name) return null;
 
@@ -253,6 +294,7 @@ function saveTimer() {
         name: name,
         status: "active"
       };
+      if (opts.clientKey) { p.clientKey = opts.clientKey; p.activityType = M.ACTIVITY_TYPES.indexOf(opts.activityType) !== -1 ? opts.activityType : "criacao"; }
 
       projects.push(p);
       DB.saveProjects(projects);
@@ -352,6 +394,10 @@ function saveTimer() {
       }
       var beforeProjects = projects.length;
       projects = projects.filter(function(x){ return x.key !== key; });
+      var segIds = {};
+      records.forEach(function(r){ if (r.project && r.project.key === key) segIds[r.id] = true; });
+      var evs = fixedEvents().filter(function(ev){ return !(ev.segmentId && segIds[ev.segmentId]); });
+      if (evs.length !== fixedEvents().length) saveFixedEvents(evs);
       var beforeRecords = records.length;
       records = records.filter(function(r){
         return !(r.project && r.project.key === key);
@@ -437,10 +483,12 @@ function saveTimer() {
     },
 
     pauseAt: function(timestamp) {
+      if (timer && timer.activityType === "reuniao") return live(); // reunião nunca pausa sozinha
       if (!timer || !timer.active || timer.paused) return live();
       var end = Math.min(timestamp, Date.now());
       if (timer.phase === "work" && timer.currentStart && end > timer.currentStart) {
-        addSegment(timer.currentStart, end, timer.project, timer.stage);
+        var asid = addSegment(timer.currentStart, end, timer.project, timer.stage, timerExtra());
+        if (asid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(asid); }
       }
       timer.remainingMs = Math.max(0, duration() - (end - timer.phaseStart));
       timer.paused = true;
@@ -451,12 +499,15 @@ function saveTimer() {
     },
 
     addIdle: function(project, start, end) {
+      if (timer && timer.activityType === "reuniao") return 0; // reunião não gera tempo parado
       if (!project || !(end > start)) return 0;
       var rec = {
         v: M.SCHEMA, id: M.uuid(), type: "idle", at: new Date().toISOString(),
         device: "local-mac", user: "", tz: M.timeZone(),
         project: refProject(project), video: M.generalVideo(project),
         stage: timer ? timer.stage : "montagem", stageBy: "auto", where: "outside",
+        clientKey: timer && timer.clientKey ? timer.clientKey : undefined,
+        activityType: timer && timer.activityType ? timer.activityType : undefined,
         start: M.iso(start), end: M.iso(end)
       };
       if (M.validateRecord(rec).length) return 0;
@@ -464,6 +515,87 @@ function saveTimer() {
       knownIds[rec.id] = true;
       saveRecords();
       return 1;
+    },
+
+    /* --- Clientes fixos: cadastro em meta fixedClients, entregas/alterações
+       em meta fixedClientEvents (ambos vão no backup JSON via records). --- */
+    fixedClients: fixedClients,
+    fixedEvents: fixedEvents,
+    saveFixedClients: function(list) {
+      var old = {};
+      fixedClients().forEach(function(c){ old[c.id] = c.name; });
+      (list || []).forEach(function(c){
+        if (old[c.id] && old[c.id] !== c.name) {
+          records.forEach(function(r){ if (r.project && r.project.key === "client:" + c.id) r.project.name = c.name; });
+          if (timer && timer.project && timer.project.key === "client:" + c.id) { timer.project.name = c.name; saveTimer(); }
+          saveRecords();
+        }
+      });
+      return saveFixedClients(list);
+    },
+    saveFixedEvents: saveFixedEvents,
+    addFixedEvent: function(ev) {
+      ev = Object.assign({}, ev); ev.id = ev.id || ("ev:" + M.uuid());
+      var list = fixedEvents(); list.push(ev); saveFixedEvents(list); return ev;
+    },
+    deleteFixedClient: function(id) {
+      if (!id) return { ok:false, error:"Escolha um cliente fixo." };
+      if (timer && timer.active && timer.clientKey === id) return { ok:false, error:"Encerre o timer deste cliente fixo antes de excluí-lo." };
+      var list = fixedClients().filter(function(c){ return c.id !== id; });
+      saveFixedClients(list);
+      saveFixedEvents(fixedEvents().filter(function(ev){ return ev.clientKey !== id; }));
+      var before = records.length;
+      records = records.filter(function(r){
+        return !(r.clientKey === id || (r.project && r.project.key === "client:" + id));
+      });
+      Object.keys(knownIds).forEach(function(rid){ if (!records.some(function(r){ return r.id === rid; })) delete knownIds[rid]; });
+      projects.forEach(function(p){ if (p.clientKey === id) { delete p.clientKey; delete p.activityType; } });
+      DB.saveProjects(projects);
+      saveRecords();
+      return { ok:true, removedRecords: before - records.length };
+    },
+    addManualActivity: function(client, activityType, start, end) {
+      if (!client || !client.id || !(end > start)) return { ok:false, error:"Confira cliente, data e duração." };
+      if (M.ACTIVITY_TYPES.indexOf(activityType) === -1) return { ok:false, error:"Tipo de atividade inválido." };
+      var proj = { key: "client:" + client.id, name: client.name };
+      var sid = addSegment(start, end, proj, ACTIVITY_STAGE[activityType], { clientKey: client.id, activityType: activityType });
+      return sid ? { ok:true, segmentId: sid } : { ok:false, error:"Não deu para lançar a atividade." };
+    },
+    updateActivity: function(id, changes) {
+      var rec = records.find(function(r){ return r.id === id && r.type === "segment"; });
+      if (!rec) return { ok:false, error:"Atividade não encontrada." };
+      var a = changes.start != null ? changes.start : Date.parse(rec.start);
+      var b = changes.end != null ? changes.end : Date.parse(rec.end);
+      if (!(b > a)) return { ok:false, error:"O fim precisa ser depois do início." };
+      rec.start = M.iso(a); rec.end = M.iso(b);
+      if (changes.activityType && M.ACTIVITY_TYPES.indexOf(changes.activityType) !== -1) {
+        rec.activityType = changes.activityType; rec.stage = ACTIVITY_STAGE[changes.activityType];
+      }
+      if (M.validateRecord(rec).length) return { ok:false, error:"Atividade inválida." };
+      saveRecords();
+      return { ok:true };
+    },
+    deleteActivity: function(id) {
+      var before = records.length;
+      records = records.filter(function(r){ return r.id !== id; });
+      if (records.length === before) return { ok:false, error:"Atividade não encontrada." };
+      delete knownIds[id];
+      saveFixedEvents(fixedEvents().filter(function(ev){ return ev.segmentId !== id; }));
+      saveRecords();
+      return { ok:true };
+    },
+    linkProjectClient: function(key, clientKey, activityType) {
+      var p = projects.find(function(x){ return x.key === key; });
+      if (!p) {
+        var found = projectList().find(function(x){ return x.key === key; });
+        if (!found) return { ok:false, error:"Projeto não encontrado." };
+        p = { key: key, name: found.name, status: found.status || "active" };
+        projects.push(p);
+      }
+      if (clientKey) { p.clientKey = clientKey; p.activityType = M.ACTIVITY_TYPES.indexOf(activityType) !== -1 ? activityType : "criacao"; }
+      else { delete p.clientKey; delete p.activityType; }
+      DB.saveProjects(projects);
+      return { ok:true };
     }
   };
   // Processa os ciclos ao voltar do repouso do navegador/Mac; o som só pode tocar com a página aberta.

@@ -3,7 +3,9 @@
 
   var M = window.TTModel, L = window.TTLocal;
   var project = document.getElementById("rt-project");
+  var destinationEl = document.getElementById("rt-destination");
   var stage = document.getElementById("rt-stage");
+  var ACTIVITY_LABEL = { criacao: "Criação", ajuste: "Ajuste", reuniao: "Reunião" };
   var startBtn = document.getElementById("rt-start");
   var stopBtn = document.getElementById("rt-stop");
   var newBtn = document.getElementById("rt-new");
@@ -13,23 +15,132 @@
   var clockEl = document.getElementById("rt-clock");
   var liveText = document.getElementById("live-text");
 
-  M.STAGES.forEach(function(s){
-    var o = document.createElement("option");
-    o.value = s.id;
-    o.textContent = s.label;
-    stage.appendChild(o);
-  });
+  var stageMode = null;
+  function setStageOptions(isClient, keep) {
+    var mode = isClient ? "client" : "project";
+    if (stageMode === mode && stage.options.length) {
+      if (keep && Array.prototype.some.call(stage.options, function(o){ return o.value === keep; })) stage.value = keep;
+      return;
+    }
+    stageMode = mode;
+    stage.innerHTML = "";
+    var opts = isClient
+      ? Object.keys(ACTIVITY_LABEL).map(function(k){ return { id: k, label: ACTIVITY_LABEL[k] }; })
+      : M.STAGES;
+    opts.forEach(function(s){
+      var o = document.createElement("option");
+      o.value = s.id;
+      o.textContent = s.label;
+      stage.appendChild(o);
+    });
+    stage.setAttribute("aria-label", isClient ? "Tipo de atividade" : "Etapa");
+    if (keep && Array.prototype.some.call(stage.options, function(o){ return o.value === keep; })) stage.value = keep;
+    else stage.value = isClient ? "criacao" : "montagem";
+  }
+  setStageOptions(false);
+  function destination() { return destinationEl ? destinationEl.value : "project"; }
+  try {
+    var savedDest = sessionStorage.getItem("rt.destination");
+    if (destinationEl && (savedDest === "client" || savedDest === "project")) destinationEl.value = savedDest;
+  } catch(e) {}
 
-  function startTimer(p) {
+  function startTimer(p, opts) {
     if (!p) return;
-
-    var res = L.start(p, stage.value || "montagem");
-
+    opts = opts || {};
+    if (!opts.clientKey && p.clientKey) { opts.clientKey = p.clientKey; opts.activityType = opts.activityType || p.activityType || "criacao"; }
+    var res = L.start(p, stage.value || "montagem", opts);
     if (!res.ok) {
       rtAlert(res.error || "Não foi possível iniciar o timer.");
     }
-
     refresh();
+  }
+  function rtChoice(message, options) {
+    return new Promise(function(resolve){
+      var overlay = document.createElement("div");
+      overlay.style.cssText = "position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.72);backdrop-filter:blur(6px)";
+      var panel = document.createElement("div");
+      panel.style.cssText = "width:100%;max-width:400px;padding:28px;border:1px solid #333;border-radius:16px;background:#18181b;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.5);font-family:inherit";
+      var text = document.createElement("p");
+      text.textContent = message;
+      text.style.cssText = "margin:0 0 18px;font-size:15px;line-height:1.5";
+      panel.appendChild(text);
+      function close(result) {
+        document.removeEventListener("keydown", onKey);
+        overlay.remove();
+        resolve(result);
+      }
+      function onKey(e) { if (e.key === "Escape") close(null); }
+      options.forEach(function(opt){
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = opt.label;
+        b.setAttribute("data-choice", opt.value);
+        b.style.cssText = "display:block;width:100%;height:42px;margin:0 0 10px;padding:0 15px;border:1px solid #3f3f46;border-radius:8px;background:transparent;color:#fff;cursor:pointer;text-align:left;font:inherit";
+        b.addEventListener("click", function(){ close(opt.value); });
+        panel.appendChild(b);
+      });
+      var cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancelar";
+      cancel.style.cssText = "height:38px;padding:0 15px;border:0;background:transparent;color:#a1a1aa;cursor:pointer";
+      cancel.addEventListener("click", function(){ close(null); });
+      panel.appendChild(cancel);
+      overlay.appendChild(panel);
+      overlay.addEventListener("click", function(e){ if (e.target === overlay) close(null); });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(overlay);
+      var first = panel.querySelector("[data-choice]");
+      if (first) first.focus();
+    });
+  }
+  function askAfterStop(info) {
+    if (!info || !info.clientKey) return Promise.resolve();
+    var client = L.fixedClients().find(function(c){ return c.id === info.clientKey; });
+    if (!client) return Promise.resolve();
+    var segmentId = info.segmentIds && info.segmentIds.length ? info.segmentIds[info.segmentIds.length - 1] : null;
+    var done = function(){
+      refresh();
+      if (/cliente-fixo|clientes-fixos|resumo/.test(location.hash)) location.reload();
+    };
+    if (info.activityType === "criacao") {
+      var opts = (client.scope || []).map(function(it){ return { value: it.id || it.name, label: "Entregou: " + it.name }; });
+      opts.push({ value: "", label: "Nada ainda" });
+      return rtChoice("Isso entregou o quê?", opts).then(function(choice){
+        if (choice) {
+          var item = (client.scope || []).find(function(it){ return (it.id || it.name) === choice; });
+          L.addFixedEvent({ kind: "delivery", clientKey: client.id, scopeItemId: item ? (item.id || item.name) : choice,
+            scopeItemName: item ? item.name : choice, at: Date.now(), origin: "timer", segmentId: segmentId,
+            included: Number(client.alterationsPerDelivery) || 0 });
+        }
+        done();
+      });
+    }
+    if (info.activityType === "ajuste") {
+      return rtChoice("Isso foi uma alteração pedida pelo cliente?", [
+        { value: "sim", label: "Sim, foi alteração" },
+        { value: "nao", label: "Não, só tempo" }
+      ]).then(function(choice){
+        if (choice !== "sim") { done(); return; }
+        var deliveries = L.fixedEvents().filter(function(e){ return e.kind === "delivery" && e.clientKey === client.id; })
+          .sort(function(a,b){ return b.at - a.at; }).slice(0, 10);
+        if (!deliveries.length) {
+          L.addFixedEvent({ kind: "alteration", clientKey: client.id, at: Date.now(), origin: "timer", segmentId: segmentId, deliveryId: null });
+          done();
+          return;
+        }
+        var dopts = deliveries.map(function(ev){
+          var ds = window.__rtFixed ? window.__rtFixed.deliveryStatus(ev, L.fixedEvents()) : { label: "" };
+          return { value: ev.id, label: (ev.scopeItemName || "Entrega") + " · " + new Date(ev.at).toLocaleDateString("pt-BR") + " · " + ds.label };
+        });
+        dopts.push({ value: "", label: "Sem entrega vinculada" });
+        return rtChoice("Alteração de qual entrega?", dopts).then(function(deliveryId){
+          L.addFixedEvent({ kind: "alteration", clientKey: client.id, at: Date.now(), origin: "timer",
+            segmentId: segmentId, deliveryId: deliveryId || null });
+          done();
+        });
+      });
+    }
+    return Promise.resolve();
   }
 
   function rtDialog(message, opts) {
@@ -167,6 +278,40 @@
     chargedInput.placeholder = "Ex.: 1500";
     chargedInput.style.cssText = input.style.cssText;
 
+    var clientLabel = document.createElement("label");
+    clientLabel.textContent = "Cliente fixo (opcional)";
+    clientLabel.style.cssText = "display:block;margin:16px 0 7px;font-size:12px;color:#a1a1aa;font-weight:500";
+    var clientSelect = document.createElement("select");
+    clientSelect.id = "rt-new-project-client";
+    clientSelect.style.cssText = input.style.cssText;
+    var noneOpt = document.createElement("option");
+    noneOpt.value = ""; noneOpt.textContent = "Projeto avulso (sem cliente fixo)";
+    clientSelect.appendChild(noneOpt);
+    L.fixedClients().filter(function(c){ return c.status !== "encerrado"; }).forEach(function(c){
+      var o = document.createElement("option");
+      o.value = c.id; o.textContent = "Cliente fixo: " + c.name;
+      clientSelect.appendChild(o);
+    });
+    var typeLabel = document.createElement("label");
+    typeLabel.textContent = "Tipo de atividade no cliente fixo";
+    typeLabel.style.cssText = clientLabel.style.cssText;
+    var typeSelect = document.createElement("select");
+    typeSelect.id = "rt-new-project-type";
+    typeSelect.style.cssText = input.style.cssText;
+    Object.keys(ACTIVITY_LABEL).forEach(function(k){
+      var o = document.createElement("option");
+      o.value = k; o.textContent = ACTIVITY_LABEL[k];
+      typeSelect.appendChild(o);
+    });
+    function syncClientFields() {
+      var has = Boolean(clientSelect.value);
+      typeLabel.style.display = has ? "block" : "none";
+      typeSelect.style.display = has ? "block" : "none";
+      chargedLabel.textContent = has ? "Quanto você cobrou (R$) — opcional, o mensal já cobre" : "Quanto você cobrou (R$)";
+    }
+    clientSelect.addEventListener("change", syncClientFields);
+    syncClientFields();
+
     var buttons = document.createElement("div");
     buttons.style.cssText = "display:flex;justify-content:flex-end;gap:10px;margin-top:22px";
 
@@ -216,16 +361,17 @@
       }
 
       var charged = Number(String(chargedInput.value || "").replace(/\./g, "").replace(",", "."));
-      var p = L.createProject(name, charged);
+      var p = L.createProject(name, charged, { clientKey: clientSelect.value || null, activityType: typeSelect.value });
       if (!p) return;
 
-      var option = document.createElement("option");
-      option.value = p.key;
-      option.textContent = p.name;
-
-      var newOption = project.querySelector('option[value="__new"]');
-      project.insertBefore(option, newOption);
-      project.value = p.key;
+      if (destination() === "project") {
+        var option = document.createElement("option");
+        option.value = p.key;
+        option.textContent = p.name;
+        var newOption = project.querySelector('option[value="__new"]');
+        if (newOption) project.insertBefore(option, newOption); else project.appendChild(option);
+        project.value = p.key;
+      }
 
       closeModal();
 
@@ -248,6 +394,10 @@
     form.appendChild(input);
     form.appendChild(chargedLabel);
     form.appendChild(chargedInput);
+    form.appendChild(clientLabel);
+    form.appendChild(clientSelect);
+    form.appendChild(typeLabel);
+    form.appendChild(typeSelect);
     form.appendChild(buttons);
     panel.appendChild(title);
     panel.appendChild(description);
@@ -259,98 +409,106 @@
     input.focus();
   }
 
+  var optionsSig = null;
   function refresh() {
     if (document.getElementById("rt-project-modal")) return;
-    var ps = L.projects();
-    var keep = project.value;
     var live = L.live();
     var timer = live.localTimer;
-
-    var values = Array.prototype.map.call(project.options, function(o){
-      return o.value;
-    });
-
-    ps.forEach(function(p){
-      var label = p.name + (p.status === "completed" ? " · concluído" : "");
-      var existing = null;
-      Array.prototype.forEach.call(project.options, function(o){
-        if (o.value === p.key) existing = o;
-      });
-      if (existing) {
-        if (existing.textContent !== label) existing.textContent = label;
-      } else {
-        var o = document.createElement("option");
-        o.value = p.key;
-        o.textContent = label;
-        project.insertBefore(o, project.querySelector('option[value="__new"]'));
-      }
-    });
-
-    if (timer.active && timer.project) {
-      if (!values.includes(timer.project.key)) {
-        var o = document.createElement("option");
-        o.value = timer.project.key;
-        o.textContent = timer.project.name;
-        project.insertBefore(o, project.querySelector('option[value="__new"]'));
-      }
-
-      project.value = timer.project.key;
-      stage.value = timer.stage;
-    } else if (
-      keep &&
-      Array.prototype.some.call(project.options, function(o){
-        return o.value === keep;
-      })
-    ) {
-      project.value = keep;
-    } else if (!project.value && ps.length) {
-      project.value = ps[0].key;
+    var mode = timer.active && timer.project && String(timer.project.key).indexOf("client:") === 0
+      ? "client" : destination();
+    if (destinationEl) {
+      if (destinationEl.value !== mode) destinationEl.value = mode;
+      destinationEl.disabled = timer.active;
     }
-
+    var keep = project.value;
+    var ps = L.projects();
+    var clients = L.fixedClients().filter(function(c){ return c.status !== "encerrado"; });
+    var sig = mode + "|" + (timer.active ? timer.project.key : "") + "|" +
+      (mode === "client"
+        ? clients.map(function(c){ return c.id + ":" + c.name + ":" + c.status; }).join(",")
+        : ps.map(function(p){ return p.key + ":" + p.name + ":" + (p.status || "") + ":" + (p.clientKey || ""); }).join(","));
+    if (sig !== optionsSig) {
+      optionsSig = sig;
+      project.innerHTML = "";
+      if (mode === "client") {
+        if (!clients.length) {
+          var empty = document.createElement("option");
+          empty.value = ""; empty.textContent = "Nenhum cliente fixo";
+          project.appendChild(empty);
+        }
+        clients.forEach(function(c){
+          var o = document.createElement("option");
+          o.value = "client:" + c.id;
+          o.textContent = c.name + (c.status === "pausado" ? " · pausado" : "");
+          project.appendChild(o);
+        });
+      } else {
+        if (!ps.length) {
+          var emptyP = document.createElement("option");
+          emptyP.value = ""; emptyP.textContent = "Escolha projeto";
+          project.appendChild(emptyP);
+        }
+        ps.forEach(function(p){
+          var o = document.createElement("option");
+          o.value = p.key;
+          o.textContent = p.name + (p.status === "completed" ? " · concluído" : "");
+          project.appendChild(o);
+        });
+        var add = document.createElement("option");
+        add.value = "__new";
+        add.textContent = "＋ Novo projeto…";
+        project.appendChild(add);
+      }
+      if (timer.active && timer.project &&
+          !Array.prototype.some.call(project.options, function(o){ return o.value === timer.project.key; })) {
+        var cur = document.createElement("option");
+        cur.value = timer.project.key;
+        cur.textContent = timer.project.name;
+        project.insertBefore(cur, project.firstChild);
+      }
+      if (keep && Array.prototype.some.call(project.options, function(o){ return o.value === keep; })) {
+        project.value = keep;
+      }
+    }
+    if (timer.active && timer.project) {
+      project.value = timer.project.key;
+    }
+    var selectedProject = mode === "project"
+      ? ps.find(function(p){ return p.key === project.value; }) : null;
+    var isClientTimer = Boolean(timer.clientKey) || mode === "client" ||
+      Boolean(selectedProject && selectedProject.clientKey);
+    setStageOptions(isClientTimer,
+      timer.active ? (timer.activityType || timer.stage) : stage.value);
     project.disabled = timer.active;
     stage.disabled = false;
-    startBtn.disabled = timer.active;
-    startBtn.textContent = timer.active ? "Timer ativo" : "Iniciar";
-
-    document.getElementById("live-pause").hidden = !timer.active;
-    document.getElementById("live-pause").textContent =
-      timer.paused ? "Continuar" : "Pausar";
-
-    stopBtn.hidden = !timer.active;
-
-    var selectedProject = ps.find(function(p) {
-      return p.key === project.value;
-    });
-
-    var selectedCompleted = selectedProject &&
-      selectedProject.status === "completed";
-
+    var selectedCompleted = selectedProject && selectedProject.status === "completed";
     startBtn.disabled = timer.active || !!selectedCompleted;
     startBtn.textContent = timer.active
       ? "Timer ativo"
       : selectedCompleted ? "Projeto concluído" : "Iniciar";
-
-    renameBtn.disabled = !selectedProject;
-    completeBtn.disabled = !selectedProject ||
+    document.getElementById("live-pause").hidden = !timer.active;
+    document.getElementById("live-pause").textContent =
+      timer.paused ? "Continuar" : "Pausar";
+    stopBtn.hidden = !timer.active;
+    renameBtn.disabled = mode === "client" ? !project.value : !selectedProject;
+    completeBtn.disabled = mode === "client" || !selectedProject ||
       selectedCompleted ||
       (timer.active && timer.project &&
        timer.project.key === selectedProject.key);
-
     var mins = Math.max(0, Math.ceil(timer.remainingMs / 1000));
-    clockEl.textContent = M.fmtClock(mins).slice(3);
-
+    clockEl.textContent = timer.activityType === "reuniao" && mins >= 3600
+      ? M.fmtClock(mins) : M.fmtClock(mins).slice(3);
     phaseEl.textContent = !timer.active
       ? "Pronto"
       : timer.paused
         ? "Pausado"
-        : timer.phase === "break"
-          ? "Pausa"
-          : "Trabalho";
-
+        : timer.activityType === "reuniao"
+          ? "Reunião"
+          : timer.phase === "break"
+            ? "Pausa"
+            : timer.activityType ? ACTIVITY_LABEL[timer.activityType] : "Trabalho";
     phaseEl.className =
       "rt-phase" + (timer.phase === "break" && !timer.paused ? " is-break" : "");
-
-
     var todayEl = document.getElementById("rt-today-actual");
     if (todayEl) {
       var startDay = new Date(); startDay.setHours(0,0,0,0);
@@ -368,41 +526,73 @@
       todayEl.textContent = M.fmtHM(secs) + " editando de " + daily + "h planejadas (" + pct + "%)" + (idleSecs>60 ? " · " + M.fmtHM(idleSecs) + " parado" : "");
     }
     if (timer.active) {
+      var meetingLong = timer.activityType === "reuniao" && !timer.paused &&
+        timer.createdAt && Date.now() - timer.createdAt > 2 * 3600000;
       liveText.textContent =
-        (timer.phase === "break"
+        (timer.phase === "break" && timer.activityType !== "reuniao"
           ? "Pausa · "
           : timer.paused
             ? "Pausado · "
-            : "Trabalhando · ") + timer.project.name;
+            : timer.activityType
+              ? ACTIVITY_LABEL[timer.activityType] + " · "
+              : "Trabalhando · ") + timer.project.name +
+        (meetingLong ? " · ainda em reunião?" : "");
     } else if (live.status === "noproject") {
       liveText.textContent = "Timer parado";
     }
   }
 
   startBtn.addEventListener("click", function(){
+    if (destination() === "client") {
+      var cid = project.value.indexOf("client:") === 0 ? project.value.slice(7) : "";
+      var client = L.fixedClients().find(function(c){ return c.id === cid; });
+      if (!client) {
+        rtAlert("Cadastre um cliente fixo na aba Clientes fixos para iniciar o timer dele.").then(function(){
+          location.hash = "#/clientes-fixos";
+        });
+        return;
+      }
+      startTimer({ key: "client:" + client.id, name: client.name },
+        { clientKey: client.id, activityType: stage.value || "criacao" });
+      return;
+    }
     var selected = project.value;
     var p = null;
-
     if (selected && selected !== "__new") {
-      p = L.projects().find(function(x){
-        return x.key === selected;
-      }) || null;
+      p = L.projects().find(function(x){ return x.key === selected; }) || null;
     }
-
     if (p) {
-      startTimer(p);
+      startTimer(p, p.clientKey ? { clientKey: p.clientKey, activityType: stage.value || p.activityType || "criacao" } : null);
     } else {
-      addProject(function(created){
-        startTimer(created);
-      });
+      addProject(function(created){ startTimer(created); });
     }
+  });
+  if (destinationEl) destinationEl.addEventListener("change", function(){
+    try { sessionStorage.setItem("rt.destination", destinationEl.value); } catch(e) {}
+    optionsSig = null;
+    refresh();
   });
 
   newBtn.addEventListener("click", function(){
+    if (destination() === "client") { location.hash = "#/clientes-fixos"; return; }
     addProject();
   });
 
   renameBtn.addEventListener("click", function(){
+    if (destination() === "client") {
+      var cid = project.value.indexOf("client:") === 0 ? project.value.slice(7) : "";
+      var client = L.fixedClients().find(function(c){ return c.id === cid; });
+      if (!client) { rtAlert("Escolha um cliente fixo primeiro."); return; }
+      rtPrompt("Novo nome do cliente fixo:", client.name).then(function(name){
+        if (name === null || !name.trim()) return;
+        var list = L.fixedClients().map(function(c){ return c.id === client.id ? Object.assign({}, c, { name: name.trim() }) : c; });
+        L.saveFixedClients(list);
+        optionsSig = null;
+        refresh();
+        location.reload();
+      });
+      return;
+    }
     var p = L.projects().find(function(x) {
       return x.key === project.value;
     });
@@ -447,13 +637,16 @@
   });
 
   stopBtn.addEventListener("click", function(){
+    var timer = L.live().localTimer;
+    var what = timer.clientKey ? "deste cliente fixo" : "deste projeto";
     rtConfirm(
-      "Encerrar o timer deste projeto? O tempo de trabalho até agora será salvo.",
+      "Encerrar o timer " + what + "? O tempo de trabalho até agora será salvo.",
       "Encerrar"
     ).then(function(confirmed){
       if (!confirmed) return;
-      L.stop();
+      var result = L.stop();
       refresh();
+      if (result && result.stopped) askAfterStop(result.stopped);
     });
   });
 
@@ -465,6 +658,8 @@
   project.addEventListener("change", function(){
     if (project.value === "__new") {
       addProject();
+    } else {
+      refresh();
     }
   });
 
@@ -495,17 +690,6 @@
     }
   });
 
-  if (project.options.length === 0) {
-    var first = document.createElement("option");
-    first.value = "";
-    first.textContent = "Escolha projeto";
-    project.appendChild(first);
-  }
-
-  var add = document.createElement("option");
-  add.value = "__new";
-  add.textContent = "＋ Novo projeto…";
-  project.appendChild(add);
 
   var view = document.getElementById("view");
 
@@ -533,6 +717,247 @@
 
   mo.observe(view, {childList:true, subtree:true});
 
+
+  function scopeRowMarkup() {
+    return '<div class="rt-fc-scope-row">' +
+      '<label class="rt-field"><span>Item do escopo</span><input class="input rt-fc-scope-name" placeholder="Ex.: Vídeos"></label>' +
+      '<label class="rt-field"><span>Quantidade/mês</span><input class="input rt-fc-scope-qty" inputmode="numeric" placeholder="0"></label>' +
+      '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-scope-remove">Remover item</button></div>';
+  }
+  function fcNum(id) {
+    var e = document.getElementById(id);
+    return e ? Number(String(e.value || "").replace(/\./g, "").replace(",", ".")) : NaN;
+  }
+  function fcVal(id) {
+    var e = document.getElementById(id);
+    return e ? e.value.trim() : "";
+  }
+  function readFixedForm(prefix, existing) {
+    var name = fcVal(prefix + "-name");
+    if (!name) return { error: "Informe o nome do cliente fixo." };
+    var monthly = fcNum(prefix + "-monthly");
+    if (!(monthly >= 0)) return { error: "Informe o valor mensal do contrato." };
+    var due = fcVal(prefix + "-due");
+    if (due && (!(Number(due) >= 1 && Number(due) <= 31))) return { error: "Dia de vencimento precisa ser de 1 a 31." };
+    var perDelivery = fcNum(prefix + "-per-delivery");
+    if (!(perDelivery >= 0)) return { error: "Informe as alterações incluídas por entrega." };
+    var extraPercent = fcNum(prefix + "-extra-percent");
+    if (!(extraPercent >= 0)) return { error: "Informe o percentual da alteração extra." };
+    var scope = [];
+    var box = document.getElementById(prefix + "-scope");
+    if (box) {
+      var rows = box.querySelectorAll(".rt-fc-scope-row");
+      for (var i = 0; i < rows.length; i += 1) {
+        var itemName = rows[i].querySelector(".rt-fc-scope-name").value.trim();
+        var qty = Number(String(rows[i].querySelector(".rt-fc-scope-qty").value || "").replace(",", ".")) || 0;
+        if (!itemName && !qty) continue;
+        if (!itemName) return { error: "Item do escopo sem nome." };
+        var old = existing && (existing.scope || [])[i];
+        scope.push({ id: old && old.name === itemName ? old.id : "item:" + itemName.toLowerCase().replace(/\s+/g, "-"),
+          name: itemName, qty: Math.max(0, qty) });
+      }
+    }
+    var status = fcVal(prefix + "-status") || "ativo";
+    var client = Object.assign({}, existing || {}, {
+      id: existing ? existing.id : "fc:" + M.uuid(),
+      name: name,
+      monthlyValue: Math.round(monthly * 100) / 100,
+      dueDay: due ? Number(due) : null,
+      status: status,
+      planOrigin: fcVal(prefix + "-plan") || "",
+      startMonth: fcVal(prefix + "-start") || "",
+      alterationsPerDelivery: Math.round(perDelivery),
+      extraPercent: extraPercent,
+      ruleText: fcVal(prefix + "-rule"),
+      scope: scope
+    });
+    if (existing && (existing.status || "ativo") !== status && status !== "ativo") {
+      var n = new Date();
+      client.statusSinceMonth = n.getFullYear() + "-" + ("0" + (n.getMonth() + 1)).slice(-2);
+    }
+    if (status === "ativo") delete client.statusSinceMonth;
+    return { client: client };
+  }
+  function monthTimestamp(ym) {
+    var now = new Date();
+    var cur = now.getFullYear() + "-" + ("0" + (now.getMonth() + 1)).slice(-2);
+    if (!ym || ym === cur) return Date.now();
+    var p = ym.split("-");
+    return new Date(Number(p[0]), Number(p[1]), 0, 12, 0, 0).getTime(); // último dia do mês, meio-dia
+  }
+  function handleFixedAction(action, el) {
+    if (action === "fixed-scope-add") {
+      var box = document.getElementById(el.getAttribute("data-prefix") + "-scope");
+      if (box) {
+        var div = document.createElement("div");
+        div.innerHTML = scopeRowMarkup();
+        box.appendChild(div.firstChild);
+      }
+      return;
+    }
+    if (action === "fixed-scope-remove") {
+      var row = el.closest ? el.closest(".rt-fc-scope-row") : null;
+      if (row) row.remove();
+      return;
+    }
+    if (action === "open-fixed") {
+      location.hash = "#/cliente-fixo/" + encodeURIComponent(el.getAttribute("data-id"));
+      return;
+    }
+    if (action === "fixed-month") {
+      location.hash = "#/cliente-fixo/" + encodeURIComponent(el.getAttribute("data-id")) +
+        "?month=" + el.getAttribute("data-month");
+      return;
+    }
+    if (action === "fixed-add" || action === "fixed-save") {
+      var prefix = el.getAttribute("data-prefix");
+      var existing = action === "fixed-save"
+        ? L.fixedClients().find(function(c){ return c.id === el.getAttribute("data-id"); }) : null;
+      var read = readFixedForm(prefix, existing);
+      if (read.error) { rtAlert(read.error); return; }
+      var list = L.fixedClients().slice();
+      if (existing) {
+        list = list.map(function(c){ return c.id === existing.id ? read.client : c; });
+      } else {
+        list.push(read.client);
+      }
+      L.saveFixedClients(list);
+      if (window.__rtEdit) window.__rtEdit.set(null);
+      optionsSig = null;
+      setTimeout(function(){ location.reload(); }, 50);
+      return;
+    }
+    if (action === "fixed-delete") {
+      var id = el.getAttribute("data-id");
+      var name = el.getAttribute("data-name") || "este cliente fixo";
+      rtConfirm('Excluir o cliente fixo "' + name + '" e todos os registros de tempo, entregas e alterações dele? Isso não tem desfazer.', "Excluir")
+        .then(function(confirmed){
+          if (!confirmed) return;
+          var result = L.deleteFixedClient(id);
+          if (!result.ok) { rtAlert(result.error || "Não foi possível excluir."); return; }
+          optionsSig = null;
+          if (/cliente-fixo/.test(location.hash)) location.hash = "#/clientes-fixos";
+          setTimeout(function(){ location.reload(); }, 50);
+        });
+      return;
+    }
+    var clientId = el.getAttribute("data-id") || el.getAttribute("data-client");
+    var client = L.fixedClients().find(function(c){ return c.id === clientId; });
+    if (action === "fixed-scope-plus" || action === "fixed-scope-minus") {
+      if (!client) return;
+      var itemKey = el.getAttribute("data-item");
+      var item = (client.scope || []).find(function(it){ return (it.id || it.name) === itemKey; });
+      var ym = el.getAttribute("data-month");
+      if (action === "fixed-scope-plus") {
+        L.addFixedEvent({ kind: "delivery", clientKey: client.id,
+          scopeItemId: item ? (item.id || item.name) : itemKey,
+          scopeItemName: item ? item.name : itemKey,
+          at: monthTimestamp(ym), origin: "manual", segmentId: null,
+          included: Number(client.alterationsPerDelivery) || 0 });
+      } else {
+        var evs = L.fixedEvents();
+        var idx = -1;
+        evs.forEach(function(ev, i){
+          if (ev.kind === "delivery" && ev.clientKey === client.id &&
+              (ev.scopeItemId === itemKey || ev.scopeItemName === itemKey) &&
+              new Date(ev.at).getFullYear() + "-" + ("0" + (new Date(ev.at).getMonth() + 1)).slice(-2) === ym) idx = i;
+        });
+        if (idx < 0) { rtAlert("Nenhuma entrega deste item neste mês para tirar."); return; }
+        evs.splice(idx, 1);
+        L.saveFixedEvents(evs);
+      }
+      setTimeout(function(){ location.reload(); }, 50);
+      return;
+    }
+    if (action === "fixed-delivery-delete") {
+      var eventId = el.getAttribute("data-event");
+      rtConfirm("Excluir esta entrega? As alterações incluídas dela saem da conta.", "Excluir").then(function(confirmed){
+        if (!confirmed) return;
+        L.saveFixedEvents(L.fixedEvents().filter(function(ev){ return ev.id !== eventId; }));
+        setTimeout(function(){ location.reload(); }, 50);
+      });
+      return;
+    }
+    if (action === "fixed-alteration-add") {
+      if (!client) return;
+      L.addFixedEvent({ kind: "alteration", clientKey: client.id,
+        at: monthTimestamp(el.getAttribute("data-month")), origin: "manual", segmentId: null, deliveryId: null });
+      setTimeout(function(){ location.reload(); }, 50);
+      return;
+    }
+    if (action === "fixed-manual-add") {
+      if (!client) return;
+      var date = fcVal("rt-fc-manual-date");
+      var time = fcVal("rt-fc-manual-time") || "09:00";
+      var minutes = Number(fcVal("rt-fc-manual-min").replace(",", "."));
+      var type = fcVal("rt-fc-manual-type") || "criacao";
+      var start = new Date(date + "T" + time + ":00").getTime();
+      if (!date || !isFinite(start) || !(minutes > 0)) { rtAlert("Confira data, hora e duração do lançamento."); return; }
+      var end = start + minutes * 60000;
+      if (end > Date.now()) { rtAlert("O lançamento não pode terminar no futuro."); return; }
+      var res = L.addManualActivity(client, type, start, end);
+      if (!res.ok) { rtAlert(res.error); return; }
+      var isDelivery = document.getElementById("rt-fc-manual-is-delivery");
+      var isAlteration = document.getElementById("rt-fc-manual-is-alteration");
+      if (isDelivery && isDelivery.checked) {
+        var itemKey2 = fcVal("rt-fc-manual-item");
+        var item2 = (client.scope || []).find(function(it){ return (it.id || it.name) === itemKey2; });
+        L.addFixedEvent({ kind: "delivery", clientKey: client.id,
+          scopeItemId: item2 ? (item2.id || item2.name) : itemKey2,
+          scopeItemName: item2 ? item2.name : itemKey2,
+          at: end, origin: "manual", segmentId: res.segmentId,
+          included: Number(client.alterationsPerDelivery) || 0 });
+      }
+      if (isAlteration && isAlteration.checked) {
+        L.addFixedEvent({ kind: "alteration", clientKey: client.id, at: end, origin: "manual",
+          segmentId: res.segmentId, deliveryId: fcVal("rt-fc-manual-delivery") || null });
+      }
+      setTimeout(function(){ location.reload(); }, 50);
+      return;
+    }
+    if (action === "fixed-activity-save") {
+      var segId = el.getAttribute("data-id");
+      var aDate = fcVal("rt-act-date");
+      var aStart = new Date(aDate + "T" + (fcVal("rt-act-start") || "09:00") + ":00").getTime();
+      var aEnd = new Date(aDate + "T" + (fcVal("rt-act-end") || "10:00") + ":00").getTime();
+      if (!isFinite(aStart) || !(aEnd > aStart)) { rtAlert("Confira a data e os horários da atividade."); return; }
+      if (aEnd > Date.now()) { rtAlert("O fim da atividade não pode ficar no futuro."); return; }
+      var prevEvents = L.fixedEvents().filter(function(ev){ return ev.segmentId === segId; });
+      var upd = L.updateActivity(segId, { start: aStart, end: aEnd, activityType: fcVal("rt-act-type") });
+      if (!upd.ok) { rtAlert(upd.error); return; }
+      L.saveFixedEvents(L.fixedEvents().filter(function(ev){ return ev.segmentId !== segId; }));
+      var itemKey3 = fcVal("rt-act-item");
+      if (itemKey3 && client) {
+        var item3 = (client.scope || []).find(function(it){ return (it.id || it.name) === itemKey3; });
+        var prevD = prevEvents.find(function(ev){ return ev.kind === "delivery"; });
+        L.addFixedEvent({ kind: "delivery", clientKey: client.id,
+          scopeItemId: item3 ? (item3.id || item3.name) : itemKey3,
+          scopeItemName: item3 ? item3.name : itemKey3,
+          at: prevD ? prevD.at : aEnd, origin: prevD ? prevD.origin : "manual", segmentId: segId,
+          included: Number(client.alterationsPerDelivery) || 0 });
+      }
+      var altCheck = document.getElementById("rt-act-alteration");
+      if (altCheck && altCheck.checked && client) {
+        var prevA = prevEvents.find(function(ev){ return ev.kind === "alteration"; });
+        L.addFixedEvent({ kind: "alteration", clientKey: client.id,
+          at: prevA ? prevA.at : aEnd, origin: prevA ? prevA.origin : "manual",
+          segmentId: segId, deliveryId: prevA ? prevA.deliveryId : null });
+      }
+      if (window.__rtEdit) window.__rtEdit.set(null);
+      setTimeout(function(){ location.reload(); }, 50);
+      return;
+    }
+    if (action === "fixed-activity-delete") {
+      var delId = el.getAttribute("data-id");
+      rtConfirm("Excluir esta atividade e a entrega/alteração vinculada a ela? Isso não tem desfazer.", "Excluir")
+        .then(function(confirmed){
+          if (!confirmed) return;
+          var result = L.deleteActivity(delId);
+          if (!result.ok) { rtAlert(result.error || "Não foi possível excluir."); return; }
+          setTimeout(function(){ location.reload(); }, 50);
+        });
+    }
+  }
 
   document.addEventListener("click", function(e){
     var el = e.target.closest ? e.target.closest("[data-rt-action]") : null;
@@ -613,7 +1038,7 @@
         setTimeout(function(){ location.reload(); }, 50);
       } else rtAlert("Preencha nome e valor do equipamento.");
     } else if (action === "toggle-paid") {
-      var pk = btn.getAttribute("data-key");
+      var pk = el.getAttribute("data-key");
       var cur = L.meta("project", pk, "paid");
       L.setMeta("project", pk, "paid", cur ? "" : "1");
       setTimeout(function(){ location.reload(); }, 50);
@@ -643,6 +1068,14 @@
         w.document.write("<html><head><title>Proposta - " + client + "</title><style>" + css + "</style></head><body>" + page1 + page2 + "</body></html>");
         w.document.close(); w.focus(); w.print();
       }
+    } else if (action === "fixed-add" || action === "fixed-save" || action === "fixed-delete" ||
+               action === "fixed-scope-add" || action === "fixed-scope-remove" ||
+               action === "open-fixed" || action === "fixed-month" ||
+               action === "fixed-scope-plus" || action === "fixed-scope-minus" ||
+               action === "fixed-delivery-delete" || action === "fixed-alteration-add" ||
+               action === "fixed-manual-add" || action === "fixed-activity-save" ||
+               action === "fixed-activity-delete") {
+      handleFixedAction(action, el);
     } else if (action === "select-toggle" || action === "select-cancel") {
       if (window.__rtSelect) window.__rtSelect.set(el.getAttribute("data-list"), action === "select-toggle");
       refresh(); location.reload();
@@ -661,8 +1094,9 @@
       var ids = [];
       document.querySelectorAll('[data-sel-check="' + listName + '"]:checked').forEach(function(c){ ids.push(c.value); });
       if (!ids.length) { rtAlert("Selecione pelo menos um item para excluir."); return; }
-      var labels = { services: "serviço(s)", projects: "projeto(s)", costs: "custo(s)", equipment: "equipamento(s)" };
-      var extra = listName === "projects" ? " Os registros de tempo desses projetos também serão apagados." : "";
+      var labels = { services: "serviço(s)", projects: "projeto(s)", costs: "custo(s)", equipment: "equipamento(s)", fixedClients: "cliente(s) fixo(s)" };
+      var extra = listName === "projects" ? " Os registros de tempo desses projetos também serão apagados."
+        : listName === "fixedClients" ? " Os registros de tempo, entregas e alterações deles também serão apagados." : "";
       rtConfirm("Excluir " + ids.length + " " + (labels[listName] || "item(ns)") + " selecionado(s)?" + extra + " Isso não tem desfazer.", "Excluir").then(function(confirmed){
         if (!confirmed) return;
         if (listName === "services") {
@@ -672,6 +1106,10 @@
           var failed = [];
           ids.forEach(function(k){ var r = L.deleteProject(k); if (!r.ok) failed.push(r.error || k); });
           if (failed.length) rtAlert("Alguns projetos não foram excluídos: " + failed.join(" "));
+        } else if (listName === "fixedClients") {
+          var failedFc = [];
+          ids.forEach(function(id){ var r = L.deleteFixedClient(id); if (!r.ok) failedFc.push(r.error || id); });
+          if (failedFc.length) rtAlert("Alguns clientes fixos não foram excluídos: " + failedFc.join(" "));
         } else if (listName === "costs") {
           ids.forEach(function(id){ L.deleteCost(id); });
         } else if (listName === "equipment") {
@@ -722,6 +1160,9 @@
       } else {
         var rP = L.renameProject(ed.id, nameV);
         if (!rP.ok) { rtAlert(rP.error || "Não foi possível renomear o projeto."); return; }
+        var clientEl = document.getElementById("rt-edit-client");
+        var actEl = document.getElementById("rt-edit-activity");
+        if (clientEl) L.linkProjectClient(ed.id, clientEl.value || null, actEl ? actEl.value : "criacao");
       }
       if (window.__rtEdit) window.__rtEdit.set(null);
       setTimeout(function(){ location.reload(); }, 50);
@@ -849,6 +1290,7 @@
     var live = L.live();
     var timer = live.localTimer;
     if (!timer.active || timer.paused || timer.phase !== "work") return;
+    if (timer.activityType === "reuniao") return; // reunião nunca pausa sozinha nem gera tempo parado
     if (!window.__TAURI__ || !window.__TAURI__.core) return;
     idleChecking = true;
     window.__TAURI__.core.invoke("activity_status").then(function(status){
@@ -863,7 +1305,7 @@
         L.pauseAt(idleStart);
         L.addIdle(project, idleStart, now);
         refresh();
-        rtAlert("Timer pausado automaticamente: você ficou " + Math.round(idleSeconds / 60) + " min fora do Premiere sem atividade. Esse tempo parado ficou registrado no projeto.");
+        rtAlert("Timer pausado automaticamente: você ficou " + Math.round(idleSeconds / 60) + " min fora do Premiere sem atividade. Esse tempo parado ficou registrado.");
       }
     }).catch(function(){ idleChecking = false; });
   }
@@ -887,7 +1329,7 @@
   /* Idioma: traduz os textos da interface por dicionário, sem mexer nos dados. */
   var I18N = {
     en: {
-      "Visão geral":"Overview","Projetos":"Projects","Custos":"Costs","Dia a dia":"Day by day","Configurações":"Settings",
+      "Visão geral":"Overview","Projetos":"Projects","Custos":"Costs","Dia a dia":"Day by day","Configurações":"Settings","Clientes fixos":"Fixed clients","Cliente fixo":"Fixed client","Criação":"Creation","Ajuste":"Adjustment","Reunião":"Meeting",
       "Iniciar":"Start","Timer ativo":"Timer running","Projeto concluído":"Project completed","Encerrar":"Stop",
       "Pausar":"Pause","Continuar":"Resume","Pronto":"Ready","Pausado":"Paused","Pausa":"Break","Trabalho":"Work",
       "Timer parado":"Timer stopped","Novo projeto":"New project","Nome do projeto":"Project name",
@@ -904,7 +1346,7 @@
       "Impostos e MEI":"Taxes","Transporte":"Transport","Alimentação":"Food","Marketing":"Marketing","Outros":"Other"
     },
     es: {
-      "Visão geral":"Resumen","Projetos":"Proyectos","Custos":"Costos","Dia a dia":"Día a día","Configurações":"Configuración",
+      "Visão geral":"Resumen","Projetos":"Proyectos","Custos":"Costos","Dia a dia":"Día a día","Configurações":"Configuración","Clientes fixos":"Clientes fijos","Cliente fixo":"Cliente fijo","Criação":"Creación","Ajuste":"Ajuste","Reunião":"Reunión",
       "Iniciar":"Iniciar","Timer ativo":"Temporizador activo","Projeto concluído":"Proyecto completado","Encerrar":"Terminar",
       "Pausar":"Pausar","Continuar":"Continuar","Pronto":"Listo","Pausado":"Pausado","Pausa":"Descanso","Trabalho":"Trabajo",
       "Timer parado":"Temporizador detenido","Novo projeto":"Nuevo proyecto","Nome do projeto":"Nombre del proyecto",
@@ -1028,6 +1470,39 @@
     var n = document.querySelectorAll('[data-sel-check="' + ln + '"]:checked').length;
     var btn = document.querySelector('[data-rt-action="select-delete"][data-list="' + ln + '"]');
     if (btn) btn.textContent = "Excluir selecionados (" + n + ")";
+  });
+
+  document.addEventListener("change", function(e){
+    var el = e.target;
+    if (el.getAttribute && el.getAttribute("data-fc-month") && el.value) {
+      location.hash = "#/cliente-fixo/" + encodeURIComponent(el.getAttribute("data-fc-month")) + "?month=" + el.value;
+      return;
+    }
+    if (!el.getAttribute || !el.getAttribute("data-fc-plan") || !el.value || !window.__rtPlans) return;
+    var prefix = el.getAttribute("data-fc-plan");
+    var pl = window.__rtPlans.plans.filter(function(x){ return x.id === el.value; })[0];
+    if (!pl) return;
+    var q = window.__rtPlans.qty()[pl.id];
+    var c = window.__rtPlans.calc(pl, q, window.__rtPlans.refs());
+    var scopeBox = document.getElementById(prefix + "-scope");
+    if (scopeBox) {
+      var rows = scopeBox.querySelectorAll(".rt-fc-scope-row");
+      var wanted = [["Vídeos", q.videos], ["Artes", q.artes]];
+      wanted.forEach(function(w, i){
+        if (!rows[i]) {
+          var div = document.createElement("div");
+          div.innerHTML = scopeRowMarkup();
+          scopeBox.appendChild(div.firstChild);
+          rows = scopeBox.querySelectorAll(".rt-fc-scope-row");
+        }
+        var nameIn = rows[i].querySelector(".rt-fc-scope-name");
+        var qtyIn = rows[i].querySelector(".rt-fc-scope-qty");
+        if (nameIn && !nameIn.value) nameIn.value = w[0];
+        if (qtyIn) qtyIn.value = w[1];
+      });
+    }
+    var monthlyIn = document.getElementById(prefix + "-monthly");
+    if (monthlyIn && !monthlyIn.value) monthlyIn.value = String(Math.round(c.mensal)).replace(".", ",");
   });
 
   refresh();
