@@ -196,3 +196,4 @@ select.rt-dd-native{display:none!important}
 .rt-icon-danger{color:var(--primary)}
 .rt-icon-plus svg{width:24px;height:24px}
 @media(max-width:1180px){.live-text{max-width:130px}.rt-phase{display:none}}
+.rt-lock-note{font-size:11px;color:var(--muted,#a1a1aa);white-space:nowrap}

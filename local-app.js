@@ -458,7 +458,12 @@
       Boolean(selectedProject && selectedProject.clientKey);
     setStageOptions(isClientTimer,
       timer.active ? (timer.activityType || timer.stage) : stage.value);
-    project.disabled = timer.active; project.title = timer.active ? "Encerre o timer para trocar de projeto" : "";
+    // Regra do Ruan (0.3.2.3): seletor só não abre com timer RODANDO; pausado/parado troca.
+    var running = timer.active && !timer.paused;
+    project.disabled = running;
+    project.title = running ? "Pause o timer para trocar de projeto" : "";
+    var lockNote = document.getElementById("rt-lock-note");
+    if (lockNote) lockNote.hidden = !running;
     stage.disabled = false;
     var selectedCompleted = selectedProject && selectedProject.status === "completed";
     startBtn.disabled = (timer.active && !timer.paused) || !!selectedCompleted;
@@ -634,15 +639,36 @@
     refresh();
   });
 
+  function switchPausedTo(p, opts) {
+    opts = opts || {};
+    if (!opts.clientKey && p && p.clientKey) { opts.clientKey = p.clientKey; opts.activityType = opts.activityType || p.activityType || "criacao"; }
+    var res = L.switchPaused(p, stage.value, opts);
+    if (!res.ok) rtAlert(res.error || "Não foi possível trocar de projeto.");
+    optionsSig = null;
+    refresh();
+  }
   project.addEventListener("change", function(){
     if (destinationEl) destinationEl.value = String(project.value).indexOf("client:") === 0 ? "client" : "project";
     try { sessionStorage.setItem("rt.destination", destinationEl.value); } catch(e) {}
-    if (project.value === "__noclient") { location.hash = "#/clientes-fixos"; return; }
+    var t = L.live().localTimer;
+    var paused = t.active && t.paused;
+    if (project.value === "__noclient") { location.hash = "#/clientes-fixos"; refresh(); return; }
     if (project.value === "__new") {
-      addProject();
-    } else {
-      refresh();
+      if (paused) addProject(function(created){ switchPausedTo(created); });
+      else addProject();
+      return;
     }
+    if (!paused) { refresh(); return; }
+    if (String(project.value).indexOf("client:") === 0) {
+      var cid = project.value.slice(7);
+      var client = L.fixedClients().find(function(c){ return c.id === cid; });
+      if (!client) { refresh(); return; }
+      switchPausedTo({ key: "client:" + client.id, name: client.name },
+        { clientKey: client.id, activityType: ACTIVITY_LABEL[stage.value] ? stage.value : "criacao" });
+      return;
+    }
+    var p = L.projects().find(function(x){ return x.key === project.value; });
+    if (p) switchPausedTo(p); else refresh();
   });
 
   // Os registros importados são mesclados localmente.

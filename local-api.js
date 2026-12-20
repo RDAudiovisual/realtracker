@@ -194,6 +194,35 @@ function saveTimer() {
     timer.active = false; timer.paused = false; timer.currentStart = null; saveTimer();
     var out = live(); out.stopped = info; return out;
   }
+  // 0.3.2.3 (regra do Ruan): seletor de projeto só trava com timer RODANDO.
+  // Pausado, o segmento já foi fechado no pause(), então trocar de projeto/cliente
+  // fixo não mistura tempo registrado. Ciclo novo no destino, segmentIds limpos.
+  function switchPaused(project, stage, opts) {
+    opts = opts || {};
+    if (!timer || !timer.active) return { ok:false, error:"Nenhum timer ativo." };
+    if (!timer.paused) return { ok:false, error:"Pause o timer para trocar de projeto." };
+    if (!project || !project.name) return { ok:false, error:"Escolha um projeto ou cliente fixo." };
+    var clientKey = opts.clientKey || project.clientKey || null;
+    var activityType = opts.activityType || project.activityType || null;
+    if (clientKey) {
+      var client = fixedClients().find(function(c){ return c.id === clientKey; });
+      if (!client) return { ok:false, error:"Cliente fixo não encontrado." };
+      if (client.status === "encerrado") return { ok:false, error:"Este cliente fixo está encerrado." };
+      if (M.ACTIVITY_TYPES.indexOf(activityType) === -1) activityType = "criacao";
+      stage = ACTIVITY_STAGE[activityType];
+    } else if (!M.STAGE_BY_ID[stage]) {
+      stage = "montagem";
+    }
+    var registered = projectList().find(function(p){ return p.key === project.key; });
+    if (registered && registered.status === "completed") return { ok:false, error:"Este projeto já foi concluído." };
+    var now = Date.now();
+    timer.project = project; timer.stage = stage; timer.clientKey = clientKey;
+    timer.activityType = clientKey ? activityType : null;
+    timer.phase = "work"; timer.phaseStart = now; timer.currentStart = null;
+    timer.remainingMs = metaNum("workMinutes", 45) * 60000;
+    timer.createdAt = now; timer.pausedAt = now; timer.segmentIds = [];
+    saveTimer(); return { ok:true };
+  }
   function changeStage(stage) {
     var isType = M.ACTIVITY_TYPES.indexOf(stage) !== -1;
     if (!isType && !M.STAGE_BY_ID[stage]) return;
@@ -283,6 +312,7 @@ function saveTimer() {
     pause: pause,
     stop: stop,
     changeStage: changeStage,
+    switchPaused: switchPaused,
 
     createProject: function(name, charged, opts) {
       opts = opts || {};
