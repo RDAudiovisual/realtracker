@@ -1459,7 +1459,7 @@
     var opts = serviceList().map(function(sv,i){ return '<option value="'+i+'">'+esc(sv.name)+' — '+M.fmtMoney(svcCalc(sv))+' ('+numVal(sv.hours)+'h)</option>'; }).join("");
     var lv = priceLevels();
     return '<div class="head"><h1>Orçamento</h1></div>' +
-    '<div class="card"><h2>Montar proposta</h2><div class="rt-form-grid">' +
+    '<div class="card"><h2>Calcular orçamento</h2><div class="rt-form-grid">' +
     '<label class="rt-field rt-span2"><span>Cliente / projeto</span><input id="rt-quote-name" class="input" placeholder="Nome do cliente ou projeto"></label>' +
     '<label class="rt-field rt-span2"><span>Serviço</span><select id="rt-quote-service" class="select">'+opts+'</select><span class="rt-hint">Da sua aba Serviços: valor calculado de horas estimadas × base hora.</span></label>' +
     '<label class="rt-field"><span>Quantidade</span><input id="rt-quote-qty" class="input" inputmode="numeric" value="1"></label>' +
@@ -1469,7 +1469,7 @@
     '<div class="rt-field rt-span2"><span>Adicionais da sua regra</span><span class="rt-checks"><label><input type="checkbox" id="rt-quote-revision"> Alteração extra +20%</label><label><input type="checkbox" id="rt-quote-raw"> Liberar brutos +40%</label></span><span class="rt-hint">Alimentação R$ 50/dia entra nos custos extras.</span></div>' +
     '</div>' +
     '<p id="rt-quote-result" class="muted">Escolha o serviço para ver o diagnóstico.</p>' +
-    '<button type="button" class="btn btn-primary" data-rt-action="quote-create">Criar projeto com este valor</button> <button type="button" class="btn" data-rt-action="quote-pdf">Exportar PDF</button>' +
+    '<button type="button" class="btn btn-primary" data-rt-action="quote-create">Criar projeto com este valor</button>' +
     (lv ? '<p class="muted small">Seu piso: '+M.fmtMoney(lv.piso)+'/h · saudável: '+M.fmtMoney(lv.saudavel)+'/h · ideal: '+M.fmtMoney(lv.ideal)+'/h</p>' : '<p class="muted small">Preencha Custos para o diagnóstico comparar com seu piso.</p>') +
     '</div>';
   }
@@ -2083,7 +2083,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.3. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.4. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

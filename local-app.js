@@ -1050,32 +1050,6 @@
       var cur = L.meta("project", pk, "paid");
       L.setMeta("project", pk, "paid", cur ? "" : "1");
       setTimeout(function(){ location.reload(); }, 50);
-    } else if (action === "quote-pdf") {
-      var q2 = quoteCalc();
-      var nameEl2 = document.getElementById("rt-quote-name");
-      var client = nameEl2 && nameEl2.value.trim() ? nameEl2.value.trim() : "Cliente";
-      var w = window.open("", "_blank");
-      if (w && q2) {
-        var vista = q2.total * 0.9, half = q2.total / 2;
-        var css = "body{font-family:Arial,Helvetica,sans-serif;background:#f4f4f2;color:#141414;margin:0}.page{width:794px;min-height:1123px;margin:0 auto;padding:70px 80px;box-sizing:border-box;background:#fafafa;page-break-after:always}h1{font-size:34px;letter-spacing:1px;margin:0}.sub{letter-spacing:4px;font-size:13px;font-weight:bold;margin:8px 0 50px}h2{letter-spacing:3px;font-size:16px;margin:36px 0 14px}p,li{font-size:16px;line-height:1.55;color:#333}.quote{text-align:center;font-style:italic;letter-spacing:2px;margin:44px 30px}.invest{text-align:center;font-size:20px;margin:30px 0}.foot{margin-top:70px;font-size:12px;letter-spacing:2px;color:#777}.center{text-align:center}.logo{font-size:64px;font-weight:bold;text-align:center;margin-top:60px}";
-        var page1 = "<div class=page><h1>DELMUT AUDIOVISUAL</h1><div class=sub>PROPOSTA - " + client.toUpperCase() + "</div>" +
-          "<h2>APRESENTAÇÃO</h2><p>Não acreditamos em vídeos ou coberturas mecânicas, nossa missão é capturar a atmosfera real, a energia e a emoção autêntica do seu evento. Priorizamos a narrativa, a estética cinematográfica e a espontaneidade, trazendo um olhar documental moderno e atemporal.</p>" +
-          "<p class=quote>\"EVENTOS NÃO SÃO APENAS MOMENTOS CRONOLÓGICOS, SÃO CELEBRAÇÕES VIVAS DA HISTÓRIA DE PESSOAS E MARCAS.\"</p>" +
-          "<h2>ESCOPO</h2><ul><li>" + q2.service + "</li><li>Horas estimadas de trabalho: " + q2.hours + "h</li></ul>" +
-          "<p class=invest>INVESTIMENTO: <strong>" + M.fmtMoney(q2.total) + "</strong></p>" +
-          "<h2>FORMA DE PAGAMENTO</h2><ul><li>À vista, com 10% de desconto: " + M.fmtMoney(vista) + ".</li><li>Parcelado: 50% (" + M.fmtMoney(half) + ") na assinatura do contrato e 50% (" + M.fmtMoney(half) + ") até um dia antes do evento.</li></ul>" +
-          "<div class=foot>VALIDADE DA PROPOSTA: 7 DIAS<br>ORÇAMENTO // DELMUT AUDIOVISUAL</div></div>";
-        var page2 = "<div class=page><h1>DELMUT AUDIOVISUAL</h1><div class=sub>PROPOSTA - " + client.toUpperCase() + "</div>" +
-          "<h2>PERGUNTAS FREQUENTES (FAQ)</h2>" +
-          "<p><strong>COMO FUNCIONA O PAGAMENTO E CONDIÇÕES?</strong><br>O pagamento pode ser feito à vista, com 10% de desconto, ou dividido em duas partes: 50% no momento da assinatura do contrato, para a reserva da data e da equipe, e os 50% restantes até um dia antes do evento. Os pagamentos podem ser feitos via PIX.</p>" +
-          "<p><strong>ENTREGA DOS MATERIAIS</strong><br>A entrega é feita em até 3 dias úteis via Google Drive, com visualização e download liberados. O material bruto fica em backup por 30 dias.</p>" +
-          "<p><strong>QUAL A POLÍTICA DE CANCELAMENTO OU ADIAMENTO?</strong><br>O sinal de 50% tem como objetivo a reserva de data e de equipe exclusivamente para o seu evento. Em caso de cancelamento por parte do cliente, o valor do sinal não é reembolsável. Em caso de adiamento, o valor poderá ser aproveitado para uma nova data, mediante disponibilidade de agenda.</p>" +
-          "<p><strong>IMPREVISTOS TÉCNICOS</strong><br>Em caso de mudança de data, horário ou local, o cliente deve avisar a Delmut o quanto antes, e as partes combinam um ajuste. Em caso de imprevisto de força maior com um dos profissionais, a Delmut fará o possível para garantir a cobertura com um profissional substituto ou combinar uma nova data.</p>" +
-          "<p><strong>AUTORIZAÇÃO DE USO DE IMAGEM</strong><br>O cliente é responsável por obter, junto aos participantes e aos responsáveis legais dos menores de 18 anos, a autorização de uso de imagem para captação e divulgação do material.</p>" +
-          "<div class=logo>D</div><p class=center><strong>DELMUT AUDIOVISUAL</strong><br>ruandelmutaudiovisual@gmail.com | @ruandelmut</p></div>";
-        w.document.write("<html><head><title>Proposta - " + client + "</title><style>" + css + "</style></head><body>" + page1 + page2 + "</body></html>");
-        w.document.close(); w.focus(); w.print();
-      }
     } else if (action === "fixed-add" || action === "fixed-save" || action === "fixed-delete" ||
                action === "fixed-scope-add" || action === "fixed-scope-remove" ||
                action === "open-fixed" || action === "fixed-month" ||
