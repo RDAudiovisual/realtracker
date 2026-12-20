@@ -772,7 +772,7 @@
   function fmtMoney(v) {
     if (v == null || !isFinite(v)) return "—";
     try {
-      return "R$ " + Math.round(v).toLocaleString("pt-BR");
+      return "R$ " + Math.round(v).toLocaleString((typeof window!=="undefined"&&window.RTI18N)?window.RTI18N.locale():"pt-BR");
     } catch (e) {
       return "R$ " + Math.round(v);
     }

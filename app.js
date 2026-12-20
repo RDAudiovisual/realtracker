@@ -9,7 +9,7 @@
   var M = window.TTModel;
   var DAY = 86400000;
   var WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
-  var WEEK_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  var WEEK_SHORT = (window.RTI18N&&RTI18N.lang()==="en") ? ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"] : (window.RTI18N&&RTI18N.lang()==="es") ? ["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"] : ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
   var KEY_STORE = "tt.key";
 
   var S = {
@@ -238,9 +238,9 @@
     return d.getTime();
   }
 
-  var fmtLongDay = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" });
-  var fmtShortDay = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
-  var fmtMonth = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" });
+  var fmtLongDay = new Intl.DateTimeFormat(window.RTI18N?RTI18N.locale():"pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  var fmtShortDay = new Intl.DateTimeFormat(window.RTI18N?RTI18N.locale():"pt-BR", { day: "2-digit", month: "2-digit" });
+  var fmtMonth = new Intl.DateTimeFormat(window.RTI18N?RTI18N.locale():"pt-BR", { month: "long", year: "numeric" });
 
   function cap(text) {
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -453,7 +453,7 @@
     return { y: d.getFullYear(), m: d.getMonth() };
   }
 
-  var fmtMonthName = new Intl.DateTimeFormat("pt-BR", { month: "long" });
+  var fmtMonthName = new Intl.DateTimeFormat(window.RTI18N?RTI18N.locale():"pt-BR", { month: "long" });
 
   // "neste mês", "no mês passado", "em outubro", "em outubro de 2025"
   function monthLabel(mm) {
@@ -501,7 +501,7 @@
       }
       from = a;
       to = M.nextDay(b);
-      label = "de " + fmtShortDay.format(new Date(a)) + " a " + fmtShortDay.format(new Date(b));
+      label = (window.RTI18N&&RTI18N.lang()==="en" ? "from " : window.RTI18N&&RTI18N.lang()==="es" ? "del " : "de ") + fmtShortDay.format(new Date(a)) + (window.RTI18N&&RTI18N.lang()==="en" ? " to " : window.RTI18N&&RTI18N.lang()==="es" ? " al " : " a ") + fmtShortDay.format(new Date(b));
     }
     var start = from != null ? from : d.segments.length ? M.startOfDay(d.segments[0].s0) : today;
     var lastDay = to != null ? Math.min(to - 1, today) : today;
@@ -1405,6 +1405,7 @@
     } catch(e) {} }
     // Primeira abertura: semeia da planilha e migra customServices antigos.
     var list = JSON.parse(JSON.stringify(SERVICE_SEED));
+    if (window.RTI18N && RTI18N.lang() !== "pt") list.forEach(function(sv){ sv.cat=RTI18N.translateText(sv.cat); sv.name=RTI18N.translateText(sv.name); sv.scope=RTI18N.translateText(sv.scope); });
     var extra = [];
     try { extra = JSON.parse(settings().customServices || "[]"); } catch(e) {}
     extra.forEach(function(c,i){
@@ -1419,7 +1420,7 @@
     return list;
   }
   function svcCalc(sv){ return (Number(sv.hours)||0) * (Number(sv.base)||0); }
-  function numVal(v){ return String(v==null?"":v).replace(".",","); }
+  function numVal(v){ var s=String(v==null?"":v); return (window.RTI18N&&RTI18N.lang()==="en") ? s : s.replace(".",","); }
 
   function viewServices() {
     var sel = !!selectMode.services;
@@ -2083,7 +2084,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.4. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.5. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

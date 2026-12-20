@@ -5,16 +5,16 @@ import { relaunch } from "@tauri-apps/plugin-process";
 // Atualização automática via GitHub Releases (botão em Configurações).
 window.RTUpdate = {
   async run(onStatus) {
-    onStatus("Verificando atualização…");
+    onStatus(window.RTI18N?RTI18N.t("updateChecking"):"Verificando atualização…");
     const update = await check();
-    if (!update) { onStatus("Você já está na versão mais recente."); return; }
-    onStatus("Baixando a versão " + update.version + "…");
+    if (!update) { onStatus(window.RTI18N?RTI18N.t("updateLatest"):"Você já está na versão mais recente."); return; }
+    onStatus(window.RTI18N?RTI18N.t("updateDownloading",{v:update.version}):"Baixando a versão " + update.version + "…");
     await update.downloadAndInstall((event) => {
       if (event.event === "Progress" && event.data.contentLength) {
-        onStatus("Baixando… " + Math.round((event.data.chunkLength / event.data.contentLength) * 100) + "%");
+        onStatus(window.RTI18N?RTI18N.t("updateProgress",{p:Math.round((event.data.chunkLength / event.data.contentLength) * 100)}):"Baixando…");
       }
     });
-    onStatus("Instalado. Reiniciando…");
+    onStatus(window.RTI18N?RTI18N.t("updateInstalled"):"Instalado. Reiniciando…");
     await relaunch();
   }
 };
@@ -93,6 +93,7 @@ async function startApp() {
     }
   };
 
+  await import("./i18n.js");
   await import("./model.js");
   await import("./local-api.js");
   await import("./app.js");
@@ -104,9 +105,9 @@ startApp().catch(error => {
 
   document.body.innerHTML = `
     <main style="padding:40px;font-family:system-ui;color:#fff;background:#09090b;min-height:100vh">
-      <h2>Não foi possível iniciar o RealTracker</h2>
-      <p>O banco de dados local apresentou um erro.</p>
-      <p style="color:#aaa">Verifique o console para obter detalhes.</p>
+      <h2>${window.RTI18N?RTI18N.t("startFailed"):"Não foi possível iniciar o RealTracker"}</h2>
+      <p>${window.RTI18N?RTI18N.t("startFailedSub"):"O banco de dados local apresentou um erro."}</p>
+      <p style="color:#aaa">${window.RTI18N?RTI18N.t("startFailedHint"):"Verifique o console para obter detalhes."}</p>
     </main>
   `;
 });

@@ -33,10 +33,10 @@
     opts.forEach(function(s){
       var o = document.createElement("option");
       o.value = s.id;
-      o.textContent = s.label;
+      o.textContent = window.RTI18N ? RTI18N.translateText(s.label) : s.label;
       stage.appendChild(o);
     });
-    stage.setAttribute("aria-label", isClient ? "Tipo de atividade" : "Etapa");
+    stage.setAttribute("aria-label", window.RTI18N ? RTI18N.translateText(isClient ? "Tipo de atividade" : "Etapa") : (isClient ? "Tipo de atividade" : "Etapa"));
     if (keep && Array.prototype.some.call(stage.options, function(o){ return o.value === keep; })) stage.value = keep;
     else stage.value = isClient ? "criacao" : "montagem";
   }
@@ -133,7 +133,7 @@
         }
         var dopts = deliveries.map(function(ev){
           var ds = window.__rtFixed ? window.__rtFixed.deliveryStatus(ev, L.fixedEvents()) : { label: "" };
-          return { value: ev.id, label: (ev.scopeItemName || "Entrega") + " · " + new Date(ev.at).toLocaleDateString("pt-BR") + " · " + ds.label };
+          return { value: ev.id, label: (ev.scopeItemName || "Entrega") + " · " + new Date(ev.at).toLocaleDateString(window.RTI18N?RTI18N.locale():"pt-BR") + " · " + ds.label };
         });
         dopts.push({ value: "", label: "Sem entrega vinculada" });
         return rtChoice("Alteração de qual entrega?", dopts).then(function(deliveryId){
@@ -433,13 +433,13 @@
     if (sig !== optionsSig) {
       optionsSig = sig;
       project.innerHTML = "";
-      var gP = document.createElement("optgroup"); gP.label = "Projetos avulsos";
-      if (!ps.length) { var e1=document.createElement("option"); e1.value=""; e1.textContent="Escolha projeto"; gP.appendChild(e1); }
+      var gP = document.createElement("optgroup"); gP.label = window.RTI18N ? RTI18N.translateText("Projetos avulsos") : "Projetos avulsos";
+      if (!ps.length) { var e1=document.createElement("option"); e1.value=""; e1.textContent=window.RTI18N?RTI18N.translateText("Escolha projeto"):"Escolha projeto"; gP.appendChild(e1); }
       ps.forEach(function(p){ var o=document.createElement("option"); o.value=p.key; o.textContent=p.name+(p.status==="completed"?" · concluído":""); gP.appendChild(o); });
-      var add=document.createElement("option"); add.value="__new"; add.textContent="＋ Novo projeto…"; gP.appendChild(add);
+      var add=document.createElement("option"); add.value="__new"; add.textContent=window.RTI18N?RTI18N.translateText("＋ Novo projeto…"):"＋ Novo projeto…"; gP.appendChild(add);
       project.appendChild(gP);
-      var gC = document.createElement("optgroup"); gC.label = "Clientes fixos";
-      if (!clients.length) { var e2=document.createElement("option"); e2.value="__noclient"; e2.textContent="Nenhum cliente fixo"; gC.appendChild(e2); }
+      var gC = document.createElement("optgroup"); gC.label = window.RTI18N ? RTI18N.translateText("Clientes fixos") : "Clientes fixos";
+      if (!clients.length) { var e2=document.createElement("option"); e2.value="__noclient"; e2.textContent=window.RTI18N?RTI18N.translateText("Nenhum cliente fixo"):"Nenhum cliente fixo"; gC.appendChild(e2); }
       clients.forEach(function(c){ var o=document.createElement("option"); o.value="client:"+c.id; o.textContent=c.name+(c.status==="pausado"?" · pausado":""); gC.appendChild(o); });
       project.appendChild(gC);
       if (timer.active && timer.project &&
@@ -504,7 +504,7 @@
       if (timer.active && !timer.paused && timer.phase === "work" && timer.currentStart) secs += (Date.now()-timer.currentStart)/1000;
       var daily = Number(L.meta("user","me","dailyHours")) || 8;
       var pct = Math.min(100, Math.round(secs/3600/daily*100));
-      todayEl.textContent = M.fmtHM(secs) + " editando de " + daily + "h planejadas (" + pct + "%)" + (idleSecs>60 ? " · " + M.fmtHM(idleSecs) + " parado" : "");
+      todayEl.textContent = (window.RTI18N ? RTI18N.t("todayActual",{time:M.fmtHM(secs),daily:daily,pct:pct}) : M.fmtHM(secs)) + (idleSecs>60 ? (window.RTI18N ? RTI18N.t("todayIdle",{time:M.fmtHM(idleSecs)}) : " · " + M.fmtHM(idleSecs) + " parado") : "");
     }
     if (timer.active) {
       var meetingLong = timer.activityType === "reuniao" && !timer.paused &&
@@ -1009,7 +1009,7 @@
       L.setMeta("user", "me", "theme", action.slice(6));
       applyTheme();
     } else if (action.indexOf("lang-") === 0) {
-      L.setMeta("user", "me", "language", action.slice(5));
+      L.setMeta("user", "me", "language", action.slice(5)); if (window.RTI18N) RTI18N.setLang(action.slice(5));
       location.reload();
     } else if (action === "quote-create") {
       var q = quoteCalc();
@@ -1166,7 +1166,7 @@
     document.body.appendChild(overlay);
 
     function money(v){ return Number(String(v||"").replace(/\./g,"").replace(",",".")) || 0; }
-    function fmt(v){ return v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}); }
+    function fmt(v){ return "R$ " + Math.round(v).toLocaleString(window.RTI18N?RTI18N.locale():"pt-BR"); }
     function monthly(){ return L.costs().reduce(function(a,c){ return a + (c.period==="year"?Number(c.value)/12:Number(c.value)); },0); }
     function field(label,id,placeholder,type){
       return '<label style="display:block;margin:16px 0 7px;font-size:12px;color:#a1a1aa;font-weight:500">'+label+'</label>'+
@@ -1298,7 +1298,7 @@
     if (!el) return;
     var name = L.meta("user", "me", "userName");
     var hour = new Date().getHours();
-    var text = hour < 12 ? "Bom dia" : hour < 17 ? "Boa tarde" : hour < 24 ? "Boa noite" : "Bom dia";
+    var text = window.RTI18N ? RTI18N.t(hour < 12 ? "greetingMorning" : hour < 17 ? "greetingAfternoon" : "greetingEvening") : (hour < 12 ? "Bom dia" : hour < 17 ? "Boa tarde" : "Boa noite");
     el.textContent = name ? text + ", " + name : text;
     el.style.textTransform = "none";
     el.style.letterSpacing = "0";
@@ -1308,66 +1308,8 @@
   greeting();
   setInterval(greeting, 60000);
 
-  /* Idioma: traduz os textos da interface por dicionário, sem mexer nos dados. */
-  var I18N = {
-    en: {
-      "Visão geral":"Overview","Projetos":"Projects","Custos":"Costs","Dia a dia":"Day by day","Configurações":"Settings","Clientes fixos":"Fixed clients","Cliente fixo":"Fixed client","Criação":"Creation","Ajuste":"Adjustment","Reunião":"Meeting",
-      "Iniciar":"Start","Timer ativo":"Timer running","Projeto concluído":"Project completed","Encerrar":"Stop",
-      "Pausar":"Pause","Continuar":"Resume","Pronto":"Ready","Pausado":"Paused","Pausa":"Break","Trabalho":"Work",
-      "Timer parado":"Timer stopped","Novo projeto":"New project","Nome do projeto":"Project name",
-      "Quanto você cobrou (R$)":"How much you charged (R$)","Cancelar":"Cancel","Criar projeto":"Create project",
-      "Renomear":"Rename","Concluir":"Complete","Aparência":"Appearance","Tema":"Theme","Claro":"Light","Escuro":"Dark",
-      "Automático":"Automatic","Idioma":"Language","Português":"Portuguese","Seus dados":"Your data",
-      "Bom dia":"Good morning","Boa tarde":"Good afternoon","Boa noite":"Good evening",
-      "Tempo total":"Total time","Registros":"Records","Abrir":"Open","Excluir":"Delete","Sua hora":"Your hourly rate",
-      "Quanto você cobrou":"How much you charged","Valores":"Rates","Valor da sua hora":"Your hourly rate",
-      "Meta de valor da hora":"Hourly rate goal","Horas trabalhadas por mês":"Hours worked per month",
-      "Custos operacionais":"Operating costs","Adicionar custo":"Add cost","Categoria":"Category","Período":"Period",
-      "Mensal":"Monthly","Anual":"Yearly","Total mensal":"Monthly total","Nome":"Name","Valor":"Amount",
-      "Assinaturas e programas":"Subscriptions and software","Equipamentos":"Equipment","Internet e telefone":"Internet and phone",
-      "Impostos e MEI":"Taxes","Transporte":"Transport","Alimentação":"Food","Marketing":"Marketing","Outros":"Other"
-    },
-    es: {
-      "Visão geral":"Resumen","Projetos":"Proyectos","Custos":"Costos","Dia a dia":"Día a día","Configurações":"Configuración","Clientes fixos":"Clientes fijos","Cliente fixo":"Cliente fijo","Criação":"Creación","Ajuste":"Ajuste","Reunião":"Reunión",
-      "Iniciar":"Iniciar","Timer ativo":"Temporizador activo","Projeto concluído":"Proyecto completado","Encerrar":"Terminar",
-      "Pausar":"Pausar","Continuar":"Continuar","Pronto":"Listo","Pausado":"Pausado","Pausa":"Descanso","Trabalho":"Trabajo",
-      "Timer parado":"Temporizador detenido","Novo projeto":"Nuevo proyecto","Nome do projeto":"Nombre del proyecto",
-      "Quanto você cobrou (R$)":"Cuánto cobraste (R$)","Cancelar":"Cancelar","Criar projeto":"Crear proyecto",
-      "Renomear":"Renombrar","Concluir":"Completar","Aparência":"Apariencia","Tema":"Tema","Claro":"Claro","Escuro":"Oscuro",
-      "Automático":"Automático","Idioma":"Idioma","Português":"Portugués","Seus dados":"Tus datos",
-      "Bom dia":"Buenos días","Boa tarde":"Buenas tardes","Boa noite":"Buenas noches",
-      "Tempo total":"Tiempo total","Registros":"Registros","Abrir":"Abrir","Excluir":"Eliminar","Sua hora":"Tu hora",
-      "Quanto você cobrou":"Cuánto cobraste","Valores":"Valores","Valor da sua hora":"Valor de tu hora",
-      "Meta de valor da hora":"Meta de valor por hora","Horas trabalhadas por mês":"Horas trabajadas por mes",
-      "Custos operacionais":"Costos operativos","Adicionar custo":"Agregar costo","Categoria":"Categoría","Período":"Período",
-      "Mensal":"Mensual","Anual":"Anual","Total mensal":"Total mensual","Nome":"Nombre","Valor":"Valor",
-      "Assinaturas e programas":"Suscripciones y programas","Equipamentos":"Equipos","Internet e telefone":"Internet y teléfono",
-      "Impostos e MEI":"Impuestos","Transporte":"Transporte","Alimentação":"Alimentación","Marketing":"Marketing","Outros":"Otros"
-    }
-  };
-  function currentLang() { return L.meta("user", "me", "language") || "pt"; }
-  function translatePage() {
-    var lang = currentLang();
-    if (lang === "pt" || !I18N[lang]) return;
-    var dict = I18N[lang];
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    var node;
-    while ((node = walker.nextNode())) {
-      var t = node.textContent.trim();
-      if (dict[t]) node.textContent = node.textContent.replace(t, dict[t]);
-      else {
-        for (var k in dict) {
-          if (t.indexOf(k + ",") === 0) { node.textContent = node.textContent.replace(k, dict[k]); break; }
-          if (t.indexOf(k + " ·") === 0) { node.textContent = node.textContent.replace(k, dict[k]); break; }
-        }
-      }
-    }
-    document.querySelectorAll("[placeholder]").forEach(function(el){
-      if (dict[el.placeholder]) el.placeholder = dict[el.placeholder];
-    });
-  }
-  new MutationObserver(function(){ translatePage(); }).observe(document.body, {childList:true, subtree:true});
-  translatePage();
+  /* Idioma completo: ver i18n.js (chaves p/ textos gerados + dicionário completo). */
+  if (window.RTI18N) RTI18N.translatePage();
 
   function applyTheme() {
     var theme = L.meta("user", "me", "theme") || "dark";
@@ -1391,9 +1333,10 @@
     var total = (((Number(sv.hours)||0)*(Number(sv.base)||0)) * qty * (1 + (urgency+addons)/100) + extras) * (1 - discount/100);
     var perHour = hours > 0 ? (total - extras) / hours : 0;
     var lv = window.__rtQuote.levels();
-    var diag = !lv ? "" : perHour >= lv.ideal ? "Excelente, acima do ideal." : perHour >= lv.saudavel ? "Saudável, acima do mínimo." : perHour >= lv.piso ? "Acima do piso, abaixo do saudável. Negocie com cuidado." : "Abaixo do piso: você paga para trabalhar.";
+    var diagKey = !lv ? "" : perHour >= lv.ideal ? "quoteDiagIdeal" : perHour >= lv.saudavel ? "quoteDiagHealthy" : perHour >= lv.piso ? "quoteDiagFloor" : "quoteDiagBelow";
+    var diag = diagKey && window.RTI18N ? RTI18N.t(diagKey) : diagKey;
     var el = document.getElementById("rt-quote-result");
-    if (el) el.textContent = "Total " + M.fmtMoney(total) + " · " + hours + "h estimadas · " + M.fmtMoney(perHour) + "/h líquida. " + diag + " Sinal 50%: " + M.fmtMoney(total/2) + ".";
+    if (el) el.textContent = window.RTI18N ? RTI18N.t("quoteTotal",{total:M.fmtMoney(total),hours:hours,perHour:M.fmtMoney(perHour),diag:diag,deposit:M.fmtMoney(total/2)}) : "Total " + M.fmtMoney(total);
     return { total: total, hours: hours, perHour: perHour, service: sv.name };
   }
   document.addEventListener("input", function(e){ if (e.target && e.target.id && e.target.id.indexOf("rt-quote-") === 0) quoteCalc(); });
