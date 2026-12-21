@@ -2030,6 +2030,63 @@
     return '<div class="rt-pie-wrap"><svg class="rt-pie" viewBox="0 0 220 220" role="img" aria-label="Gráfico Faturado, Previsto e Tempo médio editando">' +
       depth + arcs + center + '</svg><div class="rt-pie-legend">' + legend + "</div></div>";
   }
+  /* Ranking anual (0.3.2.10): dinheiro RECEBIDO no ano, por cliente e por
+     serviço. Fixo entra pela mensalidade+extras dos meses recebidos e o
+     projeto vinculado a ele NÃO soma de novo. Freela/avulso entra pelo
+     projeto pago, na data "pago em" (legado sem data: ano do tempo
+     editado). Serviço idem: só projeto pago, sem ratear mensalidade. */
+  function annualRanking(year) {
+    var d = data();
+    var byClient = {}, byService = {};
+    function add(map, name, value) {
+      if (!map[name]) map[name] = { name: name, value: 0, count: 0 };
+      map[name].value += value; map[name].count += 1;
+    }
+    fixedClients().forEach(function (c) {
+      var total = 0, months = 0;
+      for (var m = 0; m < 12; m++) {
+        if (!fixedMonthReceived(c, year, m)) continue;
+        var v = fixedRevenueMonth(c, year, m, d.segments, fixedEvents());
+        if (v > 0) { total += v; months += 1; }
+      }
+      if (total > 0) { byClient[c.name] = { name: c.name, value: total, count: months, fixed: true }; }
+    });
+    var activeYear = {};
+    d.segments.forEach(function (sg) {
+      if (sg.project && new Date(sg.s0).getFullYear() === year) activeYear[sg.project.key] = true;
+    });
+    (window.TTLocal ? window.TTLocal.projects() : []).forEach(function (pr) {
+      if (pr.clientKey) return;
+      var v = M.chargedOf(d.state, pr.key) || 0;
+      if (!v) return;
+      var paid = d.state.meta["project|" + pr.key + "|paid"];
+      if (!paid || !paid.value) return;
+      var paidAt = (d.state.meta["project|" + pr.key + "|paidAt"] || {}).value;
+      var inYear = paidAt ? Number(String(paidAt).slice(0, 4)) === year : Boolean(activeYear[pr.key]);
+      if (!inYear) return;
+      var freela = pr.freelaKey ? freelaById(pr.freelaKey) : null;
+      add(byClient, freela ? freela.name : (pr.clientName || "Sem cliente"), v);
+      add(byService, pr.serviceName || "Sem serviço", v);
+    });
+    function sorted(map) {
+      return Object.keys(map).map(function (k) { return map[k]; })
+        .sort(function (a, b) { return b.value - a.value; });
+    }
+    return { byClient: sorted(byClient), byService: sorted(byService) };
+  }
+  function rankingCard(title, rows, countLabel) {
+    var total = rows.reduce(function (a, r) { return a + r.value; }, 0);
+    var body = rows.map(function (r) {
+      var pct = total > 0 ? Math.round(r.value / total * 100) : 0;
+      return '<tr><td class="name">' + esc(r.name) + (r.fixed ? ' <span class="pill is-live">Fixo</span>' : '') +
+        '</td><td class="num muted">' + r.count + '</td><td class="num">' + M.fmtMoney(r.value) +
+        '</td><td class="num muted">' + pct + '%</td></tr>';
+    }).join("");
+    return '<div class="card"><h2>' + esc(title) + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Nome</th><th class="num">' +
+      esc(countLabel) + '</th><th class="num">Recebido</th><th class="num">%</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="4" class="muted table-empty">Nada recebido neste ano ainda.</td></tr>') +
+      '</tbody></table></div></div>';
+  }
   function viewSummary() {
     var year = new Date().getFullYear();
     var p = summaryPeriod();
@@ -2069,6 +2126,9 @@
       stats + idleStats +
       '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
       '<p class="muted small">Faturado é só o recebido, no mês do recebimento: projeto pago entra pela data "pago em" e mensalidade/extras de cliente fixo pelo mês vencido. Projeto pago antigo sem data entra pelo mês do tempo editado, até você preencher o "pago em". A receber entra como previsto pela data de entrega (vencido e não recebido conta no período atual). Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
+      '<div class="grid two">' + rankingCard("Ranking por cliente " + year, annualRanking(year).byClient, "Projetos/meses") +
+      rankingCard("Ranking por serviço " + year, annualRanking(year).byService, "Projetos") + '</div>' +
+      '<p class="muted small">Ranking só com dinheiro recebido no ano: cliente fixo pela mensalidade e extras dos meses vencidos (projeto vinculado a ele não soma de novo), freela pelo projeto pago na data "pago em". A mensalidade não é rateada entre serviços.</p>' +
       '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Fora do programa</th><th class="num">Perdido</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
       '<p class="muted small">Resultado é faturado menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Previsto não entra no resultado até ser recebido.</p></div>';
   }
@@ -2181,7 +2241,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.9. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.10. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
