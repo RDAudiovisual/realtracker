@@ -414,6 +414,7 @@
     if (parts[0] === "resumo") return { name: "summary", q: q };
     if (parts[0] === "planos") return { name: "plans", q: q };
     if (parts[0] === "clientes-fixos") return { name: "fixedClients", q: q };
+    if (parts[0] === "freelas") return { name: "freelas", q: q };
     if (parts[0] === "cliente-fixo" && parts[1]) return { name: "fixedClient", key: parts[1], q: q };
     if (parts[0] === "projeto" && parts[1]) return { name: "project", key: parts[1], q: q };
     if (parts[0] === "dia") return { name: "day", day: parts[1] || M.dayKey(Date.now()), q: q };
@@ -641,7 +642,7 @@
     return head + kpis + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + cards + stages + projects;
   }
 
-  // Dinheiro em uma imagem: o número grande (quanto a hora saiu) e uma régua de R$/h com a meta,
+  // Dinheiro em uma imagem: o número grande (quanto a hora saiu) e uma régua de R$/h com o objetivo,
   // o valor da hora das Opções, cada projeto como um ponto e você (a média). Quase sem texto.
   // O tempo usado é o total de cada projeto, porque o valor cobrado paga o projeto inteiro.
   function moneySection(d, st, sum, allSum, projectKeys, r, emptyText) {
@@ -685,7 +686,7 @@
       if (goal) {
         var diff = Math.abs(real - goal);
         left +=
-          '<span class="hour-badge ' + tone + '">' + (real >= goal ? "▲ " + M.fmtMoney(diff) + " acima da meta" : "▼ " + M.fmtMoney(diff) + " abaixo da meta") + "</span>";
+          '<span class="hour-badge ' + tone + '">' + (real >= goal ? "▲ " + M.fmtMoney(diff) + " acima do objetivo" : "▼ " + M.fmtMoney(diff) + " abaixo do objetivo") + "</span>";
       } else {
         left += '<span class="hour-badge is-ghost">&nbsp;</span>';
       }
@@ -722,26 +723,26 @@
       });
       if (real != null) track += '<span class="you ' + tone + '" style="left:' + pos(real) + '"><b>você</b></span>';
       track += "</div>";
-      // Marcas da meta e do valor da hora (rótulos em cima; se ficarem colados, o do valor vai para baixo).
+      // Marcas do objetivo e do valor da hora (rótulos em cima; se ficarem colados, o do valor vai para baixo).
       var marks = "";
       var close = goal && rate != null && Math.abs(goal - rate) / max < 0.16;
-      if (goal) marks += '<span class="mark mark-up" style="left:' + pos(goal) + '"><i></i>meta ' + M.fmtMoney(goal) + "</span>";
+      if (goal) marks += '<span class="mark mark-up" style="left:' + pos(goal) + '"><i></i>objetivo ' + M.fmtMoney(goal) + "</span>";
       if (rate != null) marks += '<span class="mark ' + (close ? "mark-down" : "mark-up") + '" style="left:' + pos(rate) + '"><i></i>seu valor ' + M.fmtMoney(rate) + "</span>";
       right =
         '<div class="ruler"><div class="ruler-body">' + track + marks + '</div><div class="ruler-axis"><span>R$ 0</span><span>' + M.fmtMoney(max) + "/h</span></div>" +
         '<div class="ruler-legend' + (withValue.length > 1 ? "" : " is-ghost") + '"><span class="pdot-key"></span>cada projeto (passe o mouse)</div>' +
         "</div>";
     } else {
-      right = '<div class="ruler ruler-empty">Preencha seus custos e defina sua meta em <a href="#/opcoes">Custos</a></div>';
+      right = '<div class="ruler ruler-empty">Preencha seus custos e defina seu objetivo em <a href="#/opcoes">Custos</a></div>';
     }
 
     html += '<div class="hour">' + left + right + "</div>";
 
     var foot = [];
     if (missing.length && withValue.length) foot.push("Sem valor cobrado: " + missing.map(link).join(", "));
-    if (values.length && (rate == null || !goal)) foot.push('<a href="#/opcoes">' + (rate == null ? "Definir o valor da sua hora" : "Definir a sua meta") + "</a>");
+    if (values.length && (rate == null || !goal)) foot.push('<a href="#/opcoes">' + (rate == null ? "Definir o valor da sua hora" : "Definir o seu objetivo") + "</a>");
     // O rodapé existe sempre (mesma altura); sem pendências, vira só o atalho para as Opções.
-    if (!foot.length) foot.push('Valor da hora e meta ficam em <a href="#/opcoes">Custos</a>');
+    if (!foot.length) foot.push('Valor da hora e objetivo ficam em <a href="#/opcoes">Custos</a>');
     html += '<div class="hour-foot">' + foot.join(" · ") + "</div>";
     return html + "</div>";
   }
@@ -853,7 +854,7 @@
       "</div>";
 
     // Valor do projeto: o único campo que se edita aqui é "quanto você cobrou".
-    // Valor da hora e meta vêm das Opções e aparecem só como referência.
+    // Valor da hora e objetivo vêm das Opções e aparecem só como referência.
     var pm = M.projectMoney(st, pk, sum.total);
     pm.rate = computedRate();
     pm.worth = pm.rate != null ? (sum.total / 3600) * pm.rate : null;
@@ -862,7 +863,7 @@
       '<div class="card accent"><h2>Valor do projeto</h2><div class="charge-grid">' +
       '<label class="field">Quanto você cobrou<span class="money"><span>R$</span><input id="charged-input" class="input" inputmode="decimal" data-meta="project|' + attr(pk) + '|charged" value="' + attr(moneyValue(pm.charged)) + '" placeholder="0"></span></label>' +
       '<div><div class="muted small">Sua hora neste projeto</div><div class="big-money ' + hourCls + '">' + (pm.perHour != null ? M.fmtMoney(pm.perHour) + "/h" : "—") + "</div></div>" +
-      '<div><div class="muted small">Sua meta</div><div class="big-money" style="color:var(--text-2)">' + (pm.goal ? M.fmtMoney(pm.goal) + "/h" : '<a href="#/custos" class="small">Definir meta</a>') + "</div></div>" +
+      '<div><div class="muted small">Seu objetivo</div><div class="big-money" style="color:var(--text-2)">' + (pm.goal ? M.fmtMoney(pm.goal) + "/h" : '<a href="#/custos" class="small">Definir objetivo</a>') + "</div></div>" +
       "</div>" + chargeNote(pm, status) + "</div>";
 
     // Vídeos (só tempo e etapas; o valor é do projeto)
@@ -919,8 +920,8 @@
     } else if (pm.status) {
       lines.push(
         pm.status.within
-          ? "Dentro da meta: ainda cabem <b>" + M.fmtHM(pm.status.leftSec) + "</b> de trabalho antes da sua hora ficar abaixo de " + M.fmtMoney(pm.goal) + "."
-          : '<span class="is-bad">Abaixo da meta:</span> você passou <b>' + M.fmtHM(pm.status.overSec) + "</b> do tempo que esse valor pagava na sua meta.",
+          ? "Dentro do objetivo: ainda cabem <b>" + M.fmtHM(pm.status.leftSec) + "</b> de trabalho antes da sua hora ficar abaixo de " + M.fmtMoney(pm.goal) + "."
+          : '<span class="is-bad">Abaixo do objetivo:</span> você passou <b>' + M.fmtHM(pm.status.overSec) + "</b> do tempo que esse valor pagava no seu objetivo.",
       );
     }
     if (pm.worth != null) {
@@ -1329,11 +1330,11 @@
       statPill("Ideal", moneyPerHour(lv && lv.ideal), lv ? '+50% · meia diária ' + M.fmtMoney(lv.ideal*4) + ' · diária ' + M.fmtMoney(lv.ideal*8) : '+50% sobre o piso') +
       '</div>';
     /* Insumos do cálculo, compactos e discretos dentro do bloco:
-       horas faturáveis, pró-labore e meta continuam editáveis. */
+       horas faturáveis, pró-labore e objetivo continuam editáveis. */
     var inputs = '<div class="rt-cost-inputs">' +
       '<label class="rt-field"><span>Horas faturáveis/mês</span><input class="input" inputmode="decimal" data-meta="user|me|hoursMonth" value="' + attr(hoursMonth()) + '" placeholder="88"></label>' +
       '<label class="rt-field"><span>Pró-labore mensal</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|proLabore" value="' + attr(moneyValue(s.proLabore)) + '" placeholder="0"></span></label>' +
-      '<label class="rt-field"><span>Meta de valor da hora</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|goal" value="' + attr(moneyValue(s.goal)) + '" placeholder="100"></span></label>' +
+      '<label class="rt-field"><span>Objetivo de valor da hora</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|goal" value="' + attr(moneyValue(s.goal)) + '" placeholder="100"></span></label>' +
       '<p class="muted small rt-cost-inputs-note">Custo mensal completo: ' + M.fmtMoney(monthlyTotal()) + '/mês (operação ' + M.fmtMoney(monthly) + ' + pró-labore ' + M.fmtMoney(metaSetting("proLabore")) + ' + depreciação ' + M.fmtMoney(depreciationTotal()) + '). O valor da hora sai dessa conta e não é editável.</p>' +
       '</div>';
     return '<div class="head"><h1>Custos operacionais</h1></div>' + stats +
@@ -1654,6 +1655,31 @@
     });
     return parts.length ? parts.join(" · ") : "—";
   }
+  function freelaClients() {
+    try { var x = JSON.parse(settings().freelaClients || "[]"); return Array.isArray(x) ? x : []; } catch (e) { return []; }
+  }
+  function freelaById(id) { return freelaClients().find(function (c) { return c.id === id; }) || null; }
+  /* Freelas (0.3.2.7): lista simples do cliente avulso cadastrado.
+     Editar/arquivar e o vínculo pelo modal de projeto entram na rodada
+     seguinte; aqui já nasce persistido e reutilizável. */
+  function viewFreelas() {
+    var list = freelaClients();
+    var projects = window.TTLocal ? window.TTLocal.projects() : [];
+    var rows = list.map(function (c) {
+      var n = projects.filter(function (p) { return p.freelaKey === c.id; }).length;
+      return '<tr><td class="name">' + esc(c.name) + (c.archived ? ' <span class="pill">Arquivado</span>' : '') +
+        '</td><td class="num muted">' + n + '</td></tr>';
+    }).join("");
+    return '<div class="head"><h1>Freelas</h1></div>' +
+      '<div class="card"><h2>Novo freela</h2><div class="rt-freela-form">' +
+      '<label class="rt-field"><span>Nome do cliente</span><input id="rt-freela-name" class="input" placeholder="Ex.: João — casamento"></label>' +
+      '<button type="button" class="btn btn-primary" data-rt-action="freela-add">Adicionar freela</button></div>' +
+      '<p class="muted small">Cliente avulso com cadastro próprio: o projeto se vincula a ele e o histórico fica guardado.</p></div>' +
+      '<div class="card"><h2>Clientes freelas</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Cliente</th><th class="num">Projetos</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="2" class="muted table-empty">Nenhum freela cadastrado ainda.</td></tr>') +
+      '</tbody></table></div></div>';
+  }
+
   function viewFixedClients() {
     var d = data();
     var now = new Date();
@@ -2115,7 +2141,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.6. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.7. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
@@ -2450,7 +2476,7 @@
         : '<p class="loading">Carregando…</p>';
       return;
     }
-    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient") && !force) return;
+    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient" || r.name === "freelas") && !force) return;
     var html;
     if (r.name === "projects") html = viewProjects();
     else if (r.name === "costs") html = viewCosts();
@@ -2460,6 +2486,7 @@
     else if (r.name === "summary") html = viewSummary();
     else if (r.name === "plans") html = viewPlans();
     else if (r.name === "fixedClients") html = viewFixedClients();
+    else if (r.name === "freelas") html = viewFreelas();
     else if (r.name === "fixedClient") html = viewFixedClient(r);
     else if (r.name === "project") html = viewProject(r);
     else if (r.name === "day") html = viewDay(r);

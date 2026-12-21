@@ -1056,6 +1056,16 @@
         L.setMeta("user","me","equipment", JSON.stringify(items));
         setTimeout(function(){ location.reload(); }, 50);
       } else rtAlert("Preencha nome e valor do equipamento.");
+    } else if (action === "freela-add") {
+      var fNameEl = document.getElementById("rt-freela-name");
+      var fName = fNameEl ? fNameEl.value.trim() : "";
+      if (!fName) { rtAlert("Informe o nome do cliente freela."); return; }
+      var fList = L.freelaClients();
+      var fExists = fList.find(function(c){ return c.name.toLowerCase() === fName.toLowerCase() && !c.archived; });
+      if (fExists) { rtAlert("Esse freela já está cadastrado."); return; }
+      fList.push({ id: "freela:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: fName, archived: false });
+      L.saveFreelaClients(fList);
+      setTimeout(function(){ location.reload(); }, 50);
     } else if (action === "toggle-paid") {
       var pk = el.getAttribute("data-key");
       var cur = L.meta("project", pk, "paid");

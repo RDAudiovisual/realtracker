@@ -202,3 +202,11 @@ select.rt-dd-native{display:none!important}
 .rt-projects-table{min-width:980px}
 .rt-pipeline{min-width:140px;max-width:180px;height:36px;border-radius:999px;padding:0 32px 0 14px;font-size:13px}
 .rt-project-row{cursor:pointer}
+
+/* Sidebar agrupada (0.3.2.7, desenho do Ruan) */
+.side{overflow-y:auto}
+.side-nav{flex:1;min-height:0}
+.side-group{margin:16px 12px 5px;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--subtle)}
+.side-spacer{flex:1;min-height:18px}
+.rt-freela-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:4px 0 6px}
+.rt-freela-form .rt-field{flex:1;min-width:220px}

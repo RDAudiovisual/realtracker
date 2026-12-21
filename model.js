@@ -32,7 +32,7 @@
   // Opções da pessoa (guardadas como meta de escopo "user"). Valores padrão:
   var SETTINGS_DEFAULTS = {
     rate: null, // valor da hora padrão (R$)
-    goal: null, // meta de valor da hora (R$)
+    goal: null, // objetivo de valor da hora (R$)
     idleMinutes: 5, // pausa sozinho depois de X min sem mexer
     countOutside: false, // continuar contando fora do Premiere
     countInAE: true, // continuar contando com o After Effects na frente
@@ -428,7 +428,7 @@
 
   /**
    * Quanto a hora está valendo num projeto: o valor cobrado ÷ o tempo do projeto inteiro.
-   * Devolve null sem valor cobrado. Com meta, diz se está dentro e quanto tempo sobra/passou.
+   * Devolve null sem valor cobrado. Com objetivo, diz se está dentro e quanto tempo sobra/passou.
    */
   function projectMoney(state, projectKey, seconds) {
     var charged = chargedOf(state, projectKey);

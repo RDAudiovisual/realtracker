@@ -51,6 +51,11 @@ function saveTimer() {
   }
   function saveFixedClients(list) { return setMetaRecord("fixedClients", JSON.stringify(list || [])); }
   function saveFixedEvents(list) { return setMetaRecord("fixedClientEvents", JSON.stringify(list || [])); }
+  /* Freelas (0.3.2.7): cliente avulso com cadastro próprio, em meta
+     user|me|freelaClients (vai no backup JSON via records, como fixos).
+     Arquivar em vez de apagar preserva o histórico dos projetos. */
+  function freelaClients() { return parseJsonList(metaLatest("freelaClients")); }
+  function saveFreelaClients(list) { return setMetaRecord("freelaClients", JSON.stringify(list || [])); }
   var audioContext = null;
   function primeAudio() {
     try {
@@ -551,6 +556,8 @@ function saveTimer() {
        em meta fixedClientEvents (ambos vão no backup JSON via records). --- */
     fixedClients: fixedClients,
     fixedEvents: fixedEvents,
+    freelaClients: freelaClients,
+    saveFreelaClients: saveFreelaClients,
     saveFixedClients: function(list) {
       var old = {};
       fixedClients().forEach(function(c){ old[c.id] = c.name; });
