@@ -415,6 +415,7 @@
     if (parts[0] === "planos") return { name: "plans", q: q };
     if (parts[0] === "clientes-fixos") return { name: "fixedClients", q: q };
     if (parts[0] === "freelas") return { name: "freelas", q: q };
+    if (parts[0] === "demandas") return { name: "demands", q: q };
     if (parts[0] === "cliente-fixo" && parts[1]) return { name: "fixedClient", key: parts[1], q: q };
     if (parts[0] === "projeto" && parts[1]) return { name: "project", key: parts[1], q: q };
     if (parts[0] === "dia") return { name: "day", day: parts[1] || M.dayKey(Date.now()), q: q };
@@ -1308,6 +1309,49 @@
   }
   function moneyPerHour(v) { return v == null ? '—' : M.fmtMoney(v) + '/h'; }
 
+  /* Demandas (0.3.2.11): fila de entrega lida dos próprios Projetos, sem
+     entidade duplicada. Ordenada pela data de entrega: atrasadas, hoje,
+     próximas e sem data. Entregue/concluído sai da fila. */
+  function viewDemands() {
+    var d = data();
+    var today = M.dayKey(Date.now());
+    var list = (window.TTLocal ? window.TTLocal.projects() : []).filter(function (p) {
+      if (p.status === "completed") return false;
+      if ((d.state.meta["project|" + p.key + "|deliveredAt"] || {}).value) return false;
+      if (M.getMeta(d.state, "project", p.key, "status") === "entregue") return false;
+      return true;
+    });
+    function groupOf(p) {
+      if (!p.dueDate) return "sem-data";
+      if (p.dueDate < today) return "atrasadas";
+      if (p.dueDate === today) return "hoje";
+      return "proximas";
+    }
+    var groups = [["atrasadas", "Atrasadas"], ["hoje", "Hoje"], ["proximas", "Próximas"], ["sem-data", "Sem data"]];
+    var html = '<div class="head"><h1>Demandas</h1></div>' +
+      '<p class="muted small">Fila ordenada pela data de entrega. Início é quando o material chegou; entregue sai da fila.</p>';
+    groups.forEach(function (g) {
+      var rows = list.filter(function (p) { return groupOf(p) === g[0]; })
+        .sort(function (a, b) { return String(a.dueDate || "9999") < String(b.dueDate || "9999") ? -1 : 1; })
+        .map(function (p) {
+          var charged = M.chargedOf(d.state, p.key);
+          var paid = d.state.meta["project|" + p.key + "|paid"];
+          var client = p.clientKey ? ((fixedClientById(p.clientKey) || {}).name || "") : (p.clientName || "");
+          return '<tr class="is-link rt-project-row" data-rt-row-open="' + attr(p.key) + '"><td class="name">' + esc(p.name) +
+            (client ? ' <span class="pill">' + esc(client) + '</span>' : '') +
+            (p.serviceName ? ' <span class="pill">' + esc(p.serviceName) + '</span>' : '') +
+            '</td><td>' + pipelineSelect(d, p.key) + '</td>' +
+            '<td class="num">' + fmtDateKey(p.startDate) + '</td>' +
+            '<td class="num">' + fmtDateKey(p.dueDate) + '</td>' +
+            '<td class="num">' + (charged != null ? M.fmtMoney(charged) : "—") + '</td>' +
+            '<td>' + (paid && paid.value ? "Pago" : "A receber") + '</td></tr>';
+        }).join("");
+      html += '<div class="card"><h2>' + g[1] + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Projeto</th><th>Pipeline</th><th class="num">Início / material</th><th class="num">Entrega</th><th class="num">Quanto você cobrou</th><th>Pagamento</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="6" class="muted table-empty">Nada aqui.</td></tr>') +
+        '</tbody></table></div></div>';
+    });
+    return html;
+  }
   function viewCosts() {
     var s = settings();
     var costs = window.TTLocal && window.TTLocal.costs ? window.TTLocal.costs() : [];
@@ -2241,7 +2285,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.10. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.11. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
@@ -2584,7 +2628,7 @@
         : '<p class="loading">Carregando…</p>';
       return;
     }
-    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient" || r.name === "freelas") && !force) return;
+    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient" || r.name === "freelas" || r.name === "demands") && !force) return;
     var html;
     if (r.name === "projects") html = viewProjects();
     else if (r.name === "costs") html = viewCosts();
@@ -2595,6 +2639,7 @@
     else if (r.name === "plans") html = viewPlans();
     else if (r.name === "fixedClients") html = viewFixedClients();
     else if (r.name === "freelas") html = viewFreelas();
+    else if (r.name === "demands") html = viewDemands();
     else if (r.name === "fixedClient") html = viewFixedClient(r);
     else if (r.name === "project") html = viewProject(r);
     else if (r.name === "day") html = viewDay(r);
