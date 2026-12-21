@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.3.10"
+version = "0.3.11"
 description = "RealTracker - controle de tempo e precificação para editores de vídeo"
 authors = ["Ruan Delmut"]
 edition = "2024"

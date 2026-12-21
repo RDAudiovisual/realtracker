@@ -1285,7 +1285,8 @@
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') + clientPill + svcPill + datePill +
         '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
-        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="project-edit" data-key="' + attr(p.key) + '">Editar</button> ' +
+        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? ((d.state.meta['project|'+p.key+'|paidAt'] || {}).value ? 'Pago em ' + fmtDateKey(d.state.meta['project|'+p.key+'|paidAt'].value) : 'Pago') : 'A receber') + '</button> ' +
+        '<button type="button" class="btn btn-sm" data-rt-action="toggle-delivered" data-key="' + attr(p.key) + '">' + ((d.state.meta['project|'+p.key+'|deliveredAt'] || {}).value ? 'Entregue em ' + fmtDateKey(d.state.meta['project|'+p.key+'|deliveredAt'].value) : 'Entregar') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="project-edit" data-key="' + attr(p.key) + '">Editar</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Projetos</h1></div>' +
@@ -1921,12 +1922,36 @@
       secs += (sg.s1 - sg.s0) / 1000;
       if (sg.project && !sg.clientKey) active[sg.project.key] = true;
     });
+    /* Faturado pelo recebimento (0.3.2.9): projeto pago entra no período
+       da data "pago em" (paidAt), tenha ou não tempo editado ali.
+       Legado pago sem data: não se inventa data — cai no período do tempo
+       editado, como antes, até ele preencher o "pago em" no modal.
+       Previsto (a receber): entra no período da data de entrega; vencido e
+       ainda não recebido entra no período que contém hoje; sem data de
+       entrega, no período do tempo editado. */
     var faturado = 0, previsto = 0;
+    var todayStart = M.startOfDay(Date.now());
+    var containsToday = (from == null || from <= todayStart) && (to == null || to > todayStart);
+    function dateKeyInPeriod(k) {
+      if (!k) return false;
+      var parts = String(k).split("-");
+      if (parts.length !== 3) return false;
+      var t = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])).getTime();
+      return (from == null || t >= from) && (to == null || t < to);
+    }
     list.forEach(function (pr) {
-      if (pr.clientKey || !active[pr.key]) return;
+      if (pr.clientKey) return;
       var v = M.chargedOf(d.state, pr.key) || 0;
+      if (!v) return;
       var paid = d.state.meta["project|" + pr.key + "|paid"];
-      if (paid && paid.value) faturado += v; else previsto += v;
+      var paidAt = d.state.meta["project|" + pr.key + "|paidAt"];
+      if (paid && paid.value) {
+        if (paidAt && paidAt.value) { if (dateKeyInPeriod(paidAt.value)) faturado += v; }
+        else if (active[pr.key]) faturado += v;
+      } else if (pr.dueDate) {
+        if (dateKeyInPeriod(pr.dueDate)) previsto += v;
+        else if (containsToday && !dateKeyInPeriod(pr.dueDate) && String(pr.dueDate) < M.dayKey(Date.now())) previsto += v;
+      } else if (active[pr.key]) previsto += v;
     });
     // Meses que cruzam o período entram com mensalidade + extras do mês.
     var end = to != null ? to - 1 : Date.now();
@@ -2043,7 +2068,7 @@
     return '<div class="head"><h1>Resumo anual</h1><span class="spacer"></span>' + filter + "</div>" +
       stats + idleStats +
       '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
-      '<p class="muted small">Faturado é só o recebido: projeto marcado Pago e mensalidade/extras de cliente fixo de mês já vencido. Projeto A receber e mensalidade ainda não vencida entram como previsto. Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
+      '<p class="muted small">Faturado é só o recebido, no mês do recebimento: projeto pago entra pela data "pago em" e mensalidade/extras de cliente fixo pelo mês vencido. Projeto pago antigo sem data entra pelo mês do tempo editado, até você preencher o "pago em". A receber entra como previsto pela data de entrega (vencido e não recebido conta no período atual). Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
       '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Fora do programa</th><th class="num">Perdido</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
       '<p class="muted small">Resultado é faturado menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Previsto não entra no resultado até ser recebido.</p></div>';
   }
@@ -2156,7 +2181,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.8. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.9. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
@@ -2258,7 +2283,15 @@
       saveMonth();
       return render(true);
     }
-    if (action === "status") return postMeta("project", r.key, "status", el.getAttribute("data-value"), "Status salvo");
+    if (action === "status") {
+      var statusValue = el.getAttribute("data-value");
+      postMeta("project", r.key, "status", statusValue, "Status salvo");
+      if (statusValue === "entregue" && !M.getMeta(d.state, "project", r.key, "deliveredAt"))
+        return postMeta("project", r.key, "deliveredAt", M.dayKey(Date.now()), "Entregue em salvo");
+      if (statusValue !== "entregue")
+        return postMeta("project", r.key, "deliveredAt", "", "Status salvo");
+      return;
+    }
     if (action === "block") {
       S.sel = S.sel === el.getAttribute("data-id") ? null : el.getAttribute("data-id");
       S.armed = null;

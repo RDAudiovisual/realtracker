@@ -1,6 +1,6 @@
 {
   "name": "realtracker",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "Controle de tempo e precifica\u00e7\u00e3o para editores de v\u00eddeo",
   "private": true,
   "type": "module",

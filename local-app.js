@@ -312,6 +312,12 @@
       activitySelect.appendChild(o);
     });
     var activityField = field("Tipo de atividade no cliente fixo", activitySelect);
+    var deliveredInput = document.createElement("input");
+    deliveredInput.type = "date"; deliveredInput.id = "rt-pm-delivered";
+    deliveredInput.value = existing ? (L.meta("project", existing.key, "deliveredAt") || "") : "";
+    var paidInput = document.createElement("input");
+    paidInput.type = "date"; paidInput.id = "rt-pm-paid";
+    paidInput.value = existing ? (L.meta("project", existing.key, "paidAt") || "") : "";
     var hint = document.createElement("p");
     hint.textContent = tr("Tipo Fixo vincula a um cliente fixo · Freela cadastra e vincula aqui mesmo");
     hint.style.cssText = "margin:18px 0 0;color:#a1a1aa;font-size:12.5px";
@@ -332,6 +338,10 @@
     row2.appendChild(field("Tipo de cliente", typeSelect));
     row2.appendChild(field("Quanto você cobrou?", chargedInput));
     row2.appendChild(activityField);
+    var row3 = document.createElement("div");
+    row3.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px";
+    row3.appendChild(field("Entregue em", deliveredInput));
+    row3.appendChild(field("Pago em", paidInput));
     syncType();
 
     var buttons = document.createElement("div");
@@ -390,10 +400,24 @@
         var res = L.updateProject(existing.key, Object.assign({ name: name }, fields));
         if (!res.ok) { rtAlert(res.error || tr("Não foi possível salvar o projeto.")); return; }
         L.setMeta("project", existing.key, "charged", isFinite(charged) && charged > 0 ? charged : "");
+        /* Legado pago/entregue sem data: salvar o modal sem mexer nas datas
+           não desmarca nada. Só muda o sim/não quando a data muda. */
+        var prevDelivered = L.meta("project", existing.key, "deliveredAt") || "";
+        var prevPaidAt = L.meta("project", existing.key, "paidAt") || "";
+        if (deliveredInput.value !== prevDelivered) {
+          L.setMeta("project", existing.key, "deliveredAt", deliveredInput.value || "");
+          L.setMeta("project", existing.key, "status", deliveredInput.value ? "entregue" : "andamento");
+        }
+        if (paidInput.value !== prevPaidAt) {
+          L.setMeta("project", existing.key, "paidAt", paidInput.value || "");
+          L.setMeta("project", existing.key, "paid", paidInput.value ? "1" : "");
+        }
         p = L.projects().find(function(x){ return x.key === existing.key; }) || existing;
       } else {
         p = L.createProject(name, charged, fields);
         if (!p) return;
+        if (deliveredInput.value) { L.setMeta("project", p.key, "deliveredAt", deliveredInput.value); L.setMeta("project", p.key, "status", "entregue"); }
+        if (paidInput.value) { L.setMeta("project", p.key, "paidAt", paidInput.value); L.setMeta("project", p.key, "paid", "1"); }
         if (destination() === "project") {
           var option = document.createElement("option");
           option.value = p.key; option.textContent = p.name;
@@ -411,7 +435,7 @@
       setTimeout(function(){ location.reload(); }, 50);
     });
     buttons.appendChild(cancel); buttons.appendChild(save);
-    form.appendChild(grid); form.appendChild(row2); form.appendChild(hint); form.appendChild(buttons);
+    form.appendChild(grid); form.appendChild(row2); form.appendChild(row3); form.appendChild(hint); form.appendChild(buttons);
     panel.appendChild(title); panel.appendChild(description); panel.appendChild(form);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
@@ -1112,7 +1136,26 @@
     } else if (action === "toggle-paid") {
       var pk = el.getAttribute("data-key");
       var cur = L.meta("project", pk, "paid");
-      L.setMeta("project", pk, "paid", cur ? "" : "1");
+      if (cur) {
+        L.setMeta("project", pk, "paid", "");
+      } else {
+        L.setMeta("project", pk, "paid", "1");
+        if (!L.meta("project", pk, "paidAt")) {
+          var nowD = new Date();
+          L.setMeta("project", pk, "paidAt", nowD.getFullYear() + "-" + String(nowD.getMonth() + 1).padStart(2, "0") + "-" + String(nowD.getDate()).padStart(2, "0"));
+        }
+      }
+      setTimeout(function(){ location.reload(); }, 50);
+    } else if (action === "toggle-delivered") {
+      var dk = el.getAttribute("data-key");
+      if (L.meta("project", dk, "deliveredAt")) {
+        L.setMeta("project", dk, "deliveredAt", "");
+        L.setMeta("project", dk, "status", "andamento");
+      } else {
+        var nowD2 = new Date();
+        L.setMeta("project", dk, "deliveredAt", nowD2.getFullYear() + "-" + String(nowD2.getMonth() + 1).padStart(2, "0") + "-" + String(nowD2.getDate()).padStart(2, "0"));
+        L.setMeta("project", dk, "status", "entregue");
+      }
       setTimeout(function(){ location.reload(); }, 50);
     } else if (action === "fixed-add" || action === "fixed-save" || action === "fixed-delete" ||
                action === "fixed-scope-add" || action === "fixed-scope-remove" ||
