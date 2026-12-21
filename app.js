@@ -1244,6 +1244,13 @@
   }
   window.__rtPipeline = { stages: pipelineStages, defaults: PIPELINE_DEFAULT.slice() };
 
+  function fmtDateKey(k) {
+    if (!k) return "—";
+    var parts = String(k).split("-");
+    if (parts.length !== 3) return String(k);
+    var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    return new Intl.DateTimeFormat(window.RTI18N ? RTI18N.locale() : "pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(d);
+  }
   function viewProjects() {
     var d = data();
     var allSum = M.summarize(d.segments, {});
@@ -1269,12 +1276,16 @@
         '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td>' +
         '<td class="num">' + saveCancelBtns("project-save") + '</td></tr>';
       var fcName = p.clientKey ? (fixedClientById(p.clientKey) || {}).name : null;
+      var clientPill = fcName ? ' <span class="pill is-live">Cliente fixo: ' + esc(fcName) + '</span>'
+        : (p.clientName ? ' <span class="pill">Freela: ' + esc(p.clientName) + '</span>' : '');
+      var svcPill = p.serviceName ? ' <span class="pill">' + esc(p.serviceName) + '</span>' : '';
+      var datePill = (p.startDate || p.dueDate)
+        ? ' <span class="pill">' + esc(p.startDate ? fmtDateKey(p.startDate) : "—") + " → " + esc(p.dueDate ? fmtDateKey(p.dueDate) : "—") + '</span>' : '';
       return '<tr class="is-link rt-project-row" data-rt-row-open="' + attr(p.key) + '">' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
-        (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') +
-        (fcName ? ' <span class="pill is-live">Cliente fixo: ' + esc(fcName) + '</span>' : '') +
+        (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') + clientPill + svcPill + datePill +
         '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
-        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num">' + editBtn("projects", p.key) +
+        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="project-edit" data-key="' + attr(p.key) + '">Editar</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Projetos</h1></div>' +
@@ -1667,17 +1678,21 @@
     var projects = window.TTLocal ? window.TTLocal.projects() : [];
     var rows = list.map(function (c) {
       var n = projects.filter(function (p) { return p.freelaKey === c.id; }).length;
+      if (isEditing("freelas", c.id)) return '<tr class="rt-editing-row"><td><label class="rt-field"><span>Nome do cliente</span><input id="rt-edit-name" class="input" value="' + attr(c.name) + '"></label></td>' +
+        '<td class="num muted">' + n + '</td><td class="num">' + saveCancelBtns("freela-save") + '</td></tr>';
       return '<tr><td class="name">' + esc(c.name) + (c.archived ? ' <span class="pill">Arquivado</span>' : '') +
-        '</td><td class="num muted">' + n + '</td></tr>';
+        '</td><td class="num muted">' + n + '</td><td class="num">' + editBtn("freelas", c.id) +
+        '<button type="button" class="btn btn-sm" data-rt-action="freela-archive" data-id="' + attr(c.id) + '">' + (c.archived ? "Desarquivar" : "Arquivar") + '</button> ' +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="freela-delete" data-id="' + attr(c.id) + '" data-name="' + attr(c.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Freelas</h1></div>' +
       '<div class="card"><h2>Novo freela</h2><div class="rt-freela-form">' +
       '<label class="rt-field"><span>Nome do cliente</span><input id="rt-freela-name" class="input" placeholder="Ex.: João — casamento"></label>' +
       '<button type="button" class="btn btn-primary" data-rt-action="freela-add">Adicionar freela</button></div>' +
       '<p class="muted small">Cliente avulso com cadastro próprio: o projeto se vincula a ele e o histórico fica guardado.</p></div>' +
-      '<div class="card"><h2>Clientes freelas</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Cliente</th><th class="num">Projetos</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="2" class="muted table-empty">Nenhum freela cadastrado ainda.</td></tr>') +
-      '</tbody></table></div></div>';
+      '<div class="card"><h2>Clientes freelas</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Cliente</th><th class="num">Projetos</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="3" class="muted table-empty">Nenhum freela cadastrado ainda.</td></tr>') +
+      '</tbody></table></div><p class="muted small">Arquivar tira o freela das sugestões sem apagar nada. Excluir apaga só o cadastro: projetos e tempo continuam, com o nome do cliente guardado no projeto.</p></div>';
   }
 
   function viewFixedClients() {
@@ -2141,7 +2156,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.7. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.8. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

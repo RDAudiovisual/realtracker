@@ -330,6 +330,9 @@ function saveTimer() {
         status: "active"
       };
       if (opts.clientKey) { p.clientKey = opts.clientKey; p.activityType = M.ACTIVITY_TYPES.indexOf(opts.activityType) !== -1 ? opts.activityType : "criacao"; }
+      ["freelaKey","clientName","serviceId","serviceName","startDate","dueDate"].forEach(function(f){
+        if (opts[f]) p[f] = opts[f];
+      });
 
       projects.push(p);
       DB.saveProjects(projects);
@@ -350,6 +353,75 @@ function saveTimer() {
         }]);
       }
       return p;
+    },
+
+    /* Editar projeto (0.3.2.8): mesmos campos do modal de criar.
+       Campo null apaga o vínculo/dado; nome sincroniza registros e timer. */
+    updateProject: function(key, fields) {
+      fields = fields || {};
+      var found = projectList().find(function(x){ return x.key === key; });
+      if (!found) return { ok:false, error:"Projeto não encontrado." };
+      var stored = projects.find(function(x){ return x.key === key; });
+      if (!stored) { stored = { key:key, name:found.name, status:found.status || "active" }; projects.push(stored); }
+      if (fields.name != null) {
+        var nm = String(fields.name).trim();
+        if (!nm) return { ok:false, error:"Informe um nome válido." };
+        stored.name = nm;
+        records.forEach(function(r){ if (r.project && r.project.key === key) r.project.name = nm; });
+        if (timer && timer.project && timer.project.key === key) { timer.project.name = nm; saveTimer(); }
+        saveRecords();
+      }
+      ["clientKey","activityType","freelaKey","clientName","serviceId","serviceName","startDate","dueDate"].forEach(function(f){
+        if (f in fields) {
+          if (fields[f]) stored[f] = f === "activityType" && M.ACTIVITY_TYPES.indexOf(fields[f]) === -1 ? "criacao" : fields[f];
+          else delete stored[f];
+        }
+      });
+      DB.saveProjects(projects);
+      return { ok:true, project: stored };
+    },
+
+    /* Freela pelo nome (modal): reutiliza cadastro ativo com o mesmo nome
+       (sem diferenciar maiúsculas) ou cria um novo, já persistido. */
+    ensureFreela: function(name) {
+      name = String(name || "").trim();
+      if (!name) return null;
+      var list = freelaClients();
+      var found = list.find(function(c){ return !c.archived && c.name.toLowerCase() === name.toLowerCase(); });
+      if (found) return found;
+      var c = { id: "freela:" + M.uuid(), name: name, archived: false };
+      list.push(c);
+      saveFreelaClients(list);
+      return c;
+    },
+    renameFreela: function(id, name) {
+      name = String(name || "").trim();
+      if (!name) return { ok:false, error:"Informe o nome do cliente freela." };
+      var list = freelaClients();
+      var c = list.find(function(x){ return x.id === id; });
+      if (!c) return { ok:false, error:"Freela não encontrado." };
+      c.name = name;
+      saveFreelaClients(list);
+      projects.forEach(function(p){ if (p.freelaKey === id) p.clientName = name; });
+      DB.saveProjects(projects);
+      return { ok:true };
+    },
+    setFreelaArchived: function(id, archived) {
+      var list = freelaClients();
+      var c = list.find(function(x){ return x.id === id; });
+      if (!c) return { ok:false, error:"Freela não encontrado." };
+      c.archived = Boolean(archived);
+      saveFreelaClients(list);
+      return { ok:true };
+    },
+    /* Excluir cadastro de freela NÃO apaga projeto nem tempo: o projeto
+       guarda o nome do cliente (clientName) e perde só o vínculo. */
+    deleteFreela: function(id) {
+      var list = freelaClients().filter(function(c){ return c.id !== id; });
+      saveFreelaClients(list);
+      projects.forEach(function(p){ if (p.freelaKey === id) delete p.freelaKey; });
+      DB.saveProjects(projects);
+      return { ok:true };
     },
 
     renameProject: function(key, name) {

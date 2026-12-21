@@ -205,212 +205,225 @@
   function rtConfirm(message, okLabel) { return rtDialog(message, {okLabel:okLabel || "Confirmar"}); }
   function rtPrompt(message, value) { return rtDialog(message, {prompt:true, value:value, okLabel:"Salvar"}); }
 
-  function addProject(onCreated) {
+  /* Modal de projeto (0.3.2.8, desenho do Ruan): o mesmo modal cria e edita.
+     Nome do projeto, Nome do cliente, Serviço, Data de início, Data de
+     entrega, Tipo de cliente (Fixo/Freela) e Quanto você cobrou.
+     Fixo vincula a um cliente fixo existente (clientKey); Freela cadastra
+     (ou reutiliza) o cliente avulso e já vincula (freelaKey + nome). */
+  function projectModal(opts) {
+    opts = opts || {};
+    var existing = opts.existing || null;
+    var onCreated = opts.onCreated || null;
     var existingModal = document.getElementById("rt-project-modal");
     if (existingModal) existingModal.remove();
     var previousValue = project.value;
+    function tr(t) { return window.RTI18N ? RTI18N.translateText(t) : t; }
+    function todayKey() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 
     var overlay = document.createElement("div");
     overlay.id = "rt-project-modal";
-
-    overlay.style.cssText = [
-      "position:fixed",
-      "inset:0",
-      "z-index:99999",
-      "display:flex",
-      "align-items:center",
-      "justify-content:center",
-      "padding:24px",
-      "background:rgba(0,0,0,.72)",
-      "backdrop-filter:blur(6px)"
-    ].join(";");
-
+    overlay.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.72);backdrop-filter:blur(6px)";
     var panel = document.createElement("div");
-    panel.style.cssText = [
-      "width:100%",
-      "max-width:400px",
-      "padding:28px",
-      "border:1px solid #333",
-      "border-radius:16px",
-      "background:#18181b",
-      "color:#fff",
-      "box-shadow:0 24px 80px rgba(0,0,0,.5)",
-      "font-family:inherit"
-    ].join(";");
-
+    panel.style.cssText = "width:100%;max-width:880px;max-height:92vh;overflow:auto;padding:28px;border:1px solid #333;border-radius:16px;background:#18181b;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.5);font-family:inherit";
     var title = document.createElement("h2");
-    title.textContent = "Novo projeto";
-    title.style.cssText = "margin:0 0 8px;font-size:20px;font-weight:600";
-
+    title.textContent = tr(existing ? "Editar projeto" : "Novo projeto");
+    title.style.cssText = "margin:0 0 8px;font-size:20px;font-weight:600;text-align:center";
     var description = document.createElement("p");
-    description.textContent = "Nome do projeto e quanto você cobrou. Com o tempo editado, o app mostra se valeu a pena.";
-    description.style.cssText = "margin:0 0 22px;color:#a1a1aa;font-size:13px";
-
+    description.textContent = tr("O mesmo modal cadastra o freela e já vincula ao projeto");
+    description.style.cssText = "margin:0 0 22px;color:#a1a1aa;font-size:13px;text-align:center";
     var form = document.createElement("form");
-
-    var input = document.createElement("input");
-    input.type = "text";
-    input.placeholder = "Nome do projeto";
-    input.required = true;
-    input.maxLength = 300;
-    input.style.cssText = [
-      "box-sizing:border-box",
-      "width:100%",
-      "height:44px",
-      "padding:0 13px",
-      "border:1px solid #3f3f46",
-      "border-radius:8px",
-      "outline:none",
-      "background:#09090b",
-      "color:#fff",
-      "font:inherit",
-      "font-size:14px"
-    ].join(";");
-
-      var nameLabel = document.createElement("label");
-    nameLabel.textContent = "Nome do projeto";
-    nameLabel.style.cssText = "display:block;margin:0 0 7px;font-size:12px;color:#a1a1aa;font-weight:500";
-
-    var chargedLabel = document.createElement("label");
-    chargedLabel.textContent = "Quanto você cobrou (R$)";
-    chargedLabel.style.cssText = "display:block;margin:16px 0 7px;font-size:12px;color:#a1a1aa;font-weight:500";
-
-    var chargedInput = document.createElement("input");
-    chargedInput.type = "text";
-    chargedInput.inputMode = "decimal";
-    chargedInput.placeholder = "Ex.: 1500";
-    chargedInput.style.cssText = input.style.cssText;
-
-    var clientLabel = document.createElement("label");
-    clientLabel.textContent = "Cliente fixo (opcional)";
-    clientLabel.style.cssText = "display:block;margin:16px 0 7px;font-size:12px;color:#a1a1aa;font-weight:500";
-    var clientSelect = document.createElement("select");
-    clientSelect.id = "rt-new-project-client";
-    clientSelect.style.cssText = input.style.cssText;
-    var noneOpt = document.createElement("option");
-    noneOpt.value = ""; noneOpt.textContent = "Projeto avulso (sem cliente fixo)";
-    clientSelect.appendChild(noneOpt);
-    L.fixedClients().filter(function(c){ return c.status !== "encerrado"; }).forEach(function(c){
-      var o = document.createElement("option");
-      o.value = c.id; o.textContent = "Cliente fixo: " + c.name;
-      clientSelect.appendChild(o);
+    var grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px";
+    var inputCss = "box-sizing:border-box;width:100%;height:44px;padding:0 13px;border:1px solid #3f3f46;border-radius:8px;outline:none;background:#09090b;color:#fff;font:inherit;font-size:14px;color-scheme:dark";
+    function field(labelText, control, span) {
+      var wrap = document.createElement("label");
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:7px;min-width:0" + (span ? ";grid-column:span " + span : "");
+      var lab = document.createElement("span");
+      lab.textContent = tr(labelText);
+      lab.style.cssText = "font-size:12px;color:#a1a1aa;font-weight:500;white-space:nowrap";
+      control.style.cssText = inputCss;
+      wrap.appendChild(lab); wrap.appendChild(control);
+      return wrap;
+    }
+    function textInput(id, value, placeholder) {
+      var i = document.createElement("input");
+      i.type = "text"; i.id = id; i.value = value || ""; i.maxLength = 300;
+      if (placeholder) i.placeholder = tr(placeholder);
+      return i;
+    }
+    var nameInput = textInput("rt-pm-name", existing ? existing.name : "", "Nome do projeto");
+    nameInput.required = true;
+    var freelaInput = textInput("rt-pm-client", existing && !existing.clientKey ? (existing.clientName || "") : "", "Nome do cliente");
+    freelaInput.setAttribute("list", "rt-pm-freelas");
+    var datalist = document.createElement("datalist"); datalist.id = "rt-pm-freelas";
+    L.freelaClients().filter(function(c){ return !c.archived; }).forEach(function(c){
+      var o = document.createElement("option"); o.value = c.name; datalist.appendChild(o);
     });
-    var typeLabel = document.createElement("label");
-    typeLabel.textContent = "Tipo de atividade no cliente fixo";
-    typeLabel.style.cssText = clientLabel.style.cssText;
-    var typeSelect = document.createElement("select");
-    typeSelect.id = "rt-new-project-type";
-    typeSelect.style.cssText = input.style.cssText;
-    Object.keys(ACTIVITY_LABEL).forEach(function(k){
-      var o = document.createElement("option");
-      o.value = k; o.textContent = ACTIVITY_LABEL[k];
+    var fixedSelect = document.createElement("select"); fixedSelect.id = "rt-pm-fixed";
+    L.fixedClients().filter(function(c){ return c.status !== "encerrado" || (existing && existing.clientKey === c.id); }).forEach(function(c){
+      var o = document.createElement("option"); o.value = c.id; o.textContent = c.name;
+      if (existing && existing.clientKey === c.id) o.selected = true;
+      fixedSelect.appendChild(o);
+    });
+    var clientWrap = document.createElement("div");
+    clientWrap.style.cssText = "display:flex;flex-direction:column;gap:7px;min-width:0";
+    var clientLab = document.createElement("span");
+    clientLab.textContent = tr("Nome do cliente");
+    clientLab.style.cssText = "font-size:12px;color:#a1a1aa;font-weight:500;white-space:nowrap";
+    freelaInput.style.cssText = inputCss; fixedSelect.style.cssText = inputCss;
+    clientWrap.appendChild(clientLab); clientWrap.appendChild(freelaInput); clientWrap.appendChild(fixedSelect); clientWrap.appendChild(datalist);
+
+    var serviceSelect = document.createElement("select"); serviceSelect.id = "rt-pm-service";
+    var noneSvc = document.createElement("option"); noneSvc.value = ""; noneSvc.textContent = tr("Sem serviço");
+    serviceSelect.appendChild(noneSvc);
+    var services = window.__rtQuote && window.__rtQuote.services ? window.__rtQuote.services() : [];
+    services.forEach(function(sv){
+      var o = document.createElement("option"); o.value = sv.id; o.textContent = sv.name;
+      if (existing && existing.serviceId === sv.id) o.selected = true;
+      serviceSelect.appendChild(o);
+    });
+    if (existing && existing.serviceId && !services.some(function(sv){ return sv.id === existing.serviceId; })) {
+      var oldSvc = document.createElement("option");
+      oldSvc.value = existing.serviceId; oldSvc.textContent = existing.serviceName || existing.serviceId; oldSvc.selected = true;
+      serviceSelect.appendChild(oldSvc);
+    }
+    var startInput = document.createElement("input");
+    startInput.type = "date"; startInput.id = "rt-pm-start";
+    startInput.value = existing && existing.startDate ? existing.startDate : todayKey();
+    var dueInput = document.createElement("input");
+    dueInput.type = "date"; dueInput.id = "rt-pm-due";
+    dueInput.value = existing && existing.dueDate ? existing.dueDate : "";
+    var typeSelect = document.createElement("select"); typeSelect.id = "rt-pm-type";
+    [["freela", "Freela"], ["fixo", "Fixo"]].forEach(function(pair){
+      var o = document.createElement("option"); o.value = pair[0]; o.textContent = tr(pair[1]);
       typeSelect.appendChild(o);
     });
-    function syncClientFields() {
-      var has = Boolean(clientSelect.value);
-      typeLabel.style.display = has ? "block" : "none";
-      typeSelect.style.display = has ? "block" : "none";
-      chargedLabel.textContent = has ? "Quanto você cobrou (R$) — opcional, o mensal já cobre" : "Quanto você cobrou (R$)";
+    typeSelect.value = existing && existing.clientKey ? "fixo" : "freela";
+    var chargedInput = textInput("rt-pm-charged", "", "Ex.: 1500");
+    chargedInput.inputMode = "decimal";
+    if (existing) {
+      var curCharged = L.meta("project", existing.key, "charged");
+      if (curCharged != null && curCharged !== "") chargedInput.value = String(curCharged).replace(".", ",");
     }
-    clientSelect.addEventListener("change", syncClientFields);
-    syncClientFields();
+    var activitySelect = document.createElement("select"); activitySelect.id = "rt-pm-activity";
+    Object.keys(ACTIVITY_LABEL).forEach(function(k){
+      var o = document.createElement("option"); o.value = k; o.textContent = tr(ACTIVITY_LABEL[k]);
+      if (existing && existing.activityType === k) o.selected = true;
+      activitySelect.appendChild(o);
+    });
+    var activityField = field("Tipo de atividade no cliente fixo", activitySelect);
+    var hint = document.createElement("p");
+    hint.textContent = tr("Tipo Fixo vincula a um cliente fixo · Freela cadastra e vincula aqui mesmo");
+    hint.style.cssText = "margin:18px 0 0;color:#a1a1aa;font-size:12.5px";
+    function syncType() {
+      var fixo = typeSelect.value === "fixo";
+      freelaInput.style.display = fixo ? "none" : "block";
+      fixedSelect.style.display = fixo ? "block" : "none";
+      activityField.style.display = fixo ? "flex" : "none";
+    }
+    typeSelect.addEventListener("change", syncType);
+    grid.appendChild(field("Nome do projeto", nameInput));
+    grid.appendChild(clientWrap);
+    grid.appendChild(field("Serviço", serviceSelect));
+    grid.appendChild(field("Data de início", startInput));
+    grid.appendChild(field("Data de entrega", dueInput));
+    var row2 = document.createElement("div");
+    row2.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px";
+    row2.appendChild(field("Tipo de cliente", typeSelect));
+    row2.appendChild(field("Quanto você cobrou?", chargedInput));
+    row2.appendChild(activityField);
+    syncType();
 
     var buttons = document.createElement("div");
     buttons.style.cssText = "display:flex;justify-content:flex-end;gap:10px;margin-top:22px";
-
     var cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.textContent = "Cancelar";
-    cancel.style.cssText = "height:38px;padding:0 15px;border:1px solid #3f3f46;border-radius:8px;background:transparent;color:#ddd;cursor:pointer";
-
+    cancel.type = "button"; cancel.textContent = tr("Cancelar");
+    cancel.style.cssText = "height:44px;padding:0 22px;border:1px solid #3f3f46;border-radius:10px;background:transparent;color:#ddd;cursor:pointer;font:inherit";
     var save = document.createElement("button");
-    save.type = "submit";
-    save.textContent = "Criar projeto";
-    save.style.cssText = "height:38px;padding:0 16px;border:0;border-radius:8px;background:#FB3640;color:white;font-weight:600;cursor:pointer";
-
+    save.type = "submit"; save.textContent = tr("Salvar");
+    save.style.cssText = "height:44px;padding:0 28px;border:0;border-radius:10px;background:#FB3640;color:white;font-weight:600;cursor:pointer;font:inherit";
     function closeModal() {
       document.removeEventListener("keydown", onKeyDown);
       overlay.remove();
       if (project.value === "__new") {
-        if (previousValue && previousValue !== "__new") {
-          project.value = previousValue;
-        } else {
-          var first = Array.prototype.find.call(project.options, function(o){
-            return o.value !== "__new";
-          });
+        if (previousValue && previousValue !== "__new") project.value = previousValue;
+        else {
+          var first = Array.prototype.find.call(project.options, function(o){ return o.value !== "__new"; });
           project.value = first ? first.value : "";
         }
         refresh();
       }
     }
-
-    function onKeyDown(e) {
-      if (e.key === "Escape") closeModal();
-    }
-
+    function onKeyDown(e) { if (e.key === "Escape") closeModal(); }
     cancel.addEventListener("click", closeModal);
-
-    overlay.addEventListener("click", function(e){
-      if (e.target === overlay) closeModal();
-    });
-
+    overlay.addEventListener("click", function(e){ if (e.target === overlay) closeModal(); });
     form.addEventListener("submit", function(e){
       e.preventDefault();
-
-      var name = input.value.trim();
-      if (!name) {
-        input.focus();
-        return;
+      var name = nameInput.value.trim();
+      if (!name) { nameInput.focus(); return; }
+      var fixo = typeSelect.value === "fixo";
+      if (fixo && !fixedSelect.value) { rtAlert(tr("Cadastre um cliente fixo primeiro em Clientes Fixos, ou troque o tipo para Freela.")); return; }
+      var svc = services.find(function(sv){ return sv.id === serviceSelect.value; });
+      var fields = {
+        serviceId: serviceSelect.value || null,
+        serviceName: svc ? svc.name : (serviceSelect.value && existing ? existing.serviceName : null),
+        startDate: startInput.value || null,
+        dueDate: dueInput.value || null
+      };
+      if (fixo) {
+        var fc = L.fixedClients().find(function(c){ return c.id === fixedSelect.value; });
+        fields.clientKey = fixedSelect.value;
+        fields.activityType = activitySelect.value;
+        fields.freelaKey = null;
+        fields.clientName = fc ? fc.name : null;
+      } else {
+        var clientName = freelaInput.value.trim();
+        var freela = clientName ? L.ensureFreela(clientName) : null;
+        fields.clientKey = null;
+        fields.activityType = null;
+        fields.freelaKey = freela ? freela.id : null;
+        fields.clientName = clientName || null;
       }
-
       var charged = Number(String(chargedInput.value || "").replace(/\./g, "").replace(",", "."));
-      var p = L.createProject(name, charged, { clientKey: clientSelect.value || null, activityType: typeSelect.value });
-      if (!p) return;
-
-      if (destination() === "project") {
-        var option = document.createElement("option");
-        option.value = p.key;
-        option.textContent = p.name;
-        var newOption = project.querySelector('option[value="__new"]');
-        if (newOption) project.insertBefore(option, newOption); else project.appendChild(option);
-        project.value = p.key;
+      var p;
+      if (existing) {
+        var res = L.updateProject(existing.key, Object.assign({ name: name }, fields));
+        if (!res.ok) { rtAlert(res.error || tr("Não foi possível salvar o projeto.")); return; }
+        L.setMeta("project", existing.key, "charged", isFinite(charged) && charged > 0 ? charged : "");
+        p = L.projects().find(function(x){ return x.key === existing.key; }) || existing;
+      } else {
+        p = L.createProject(name, charged, fields);
+        if (!p) return;
+        if (destination() === "project") {
+          var option = document.createElement("option");
+          option.value = p.key; option.textContent = p.name;
+          var newOption = project.querySelector('option[value="__new"]');
+          if (newOption) project.insertBefore(option, newOption); else project.appendChild(option);
+          project.value = p.key;
+        }
       }
-
       closeModal();
-
-      if (L.live().localTimer.active) {
-        rtAlert('Projeto "' + p.name + '" criado e salvo. Ele fica disponível para selecionar quando o timer atual encerrar.');
+      if (!existing && L.live().localTimer.active && !onCreated) {
+        rtAlert(tr('Projeto criado e salvo. Ele fica disponível para selecionar quando o timer atual encerrar.'));
       }
-
-      if (typeof onCreated === "function") {
-        onCreated(p);
-      }
-
+      if (typeof onCreated === "function") onCreated(p);
       refresh();
-      // Recarrega os dados da tela para o valor cobrado já aparecer em Projetos.
       setTimeout(function(){ location.reload(); }, 50);
     });
-
-    buttons.appendChild(cancel);
-    buttons.appendChild(save);
-    form.appendChild(nameLabel);
-    form.appendChild(input);
-    form.appendChild(chargedLabel);
-    form.appendChild(chargedInput);
-    form.appendChild(clientLabel);
-    form.appendChild(clientSelect);
-    form.appendChild(typeLabel);
-    form.appendChild(typeSelect);
-    form.appendChild(buttons);
-    panel.appendChild(title);
-    panel.appendChild(description);
-    panel.appendChild(form);
+    buttons.appendChild(cancel); buttons.appendChild(save);
+    form.appendChild(grid); form.appendChild(row2); form.appendChild(hint); form.appendChild(buttons);
+    panel.appendChild(title); panel.appendChild(description); panel.appendChild(form);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
-
     document.addEventListener("keydown", onKeyDown);
-    input.focus();
+    nameInput.focus();
   }
+  function addProject(onCreated) { projectModal({ onCreated: onCreated }); }
+  window.__rtProjectModal = { openNew: function(){ projectModal({}); },
+    openEdit: function(key){
+      var p = L.projects().find(function(x){ return x.key === key; });
+      if (p) projectModal({ existing: p });
+    } };
 
   var optionsSig = null;
   function refresh() {
@@ -1026,7 +1039,14 @@
       var q = quoteCalc();
       var nameEl = document.getElementById("rt-quote-name");
       var name = nameEl && nameEl.value.trim() ? nameEl.value.trim() : (q ? q.service : "Projeto");
-      if (q && q.total > 0) { L.createProject(name, Math.round(q.total*100)/100); location.hash = "#/projetos"; setTimeout(function(){ location.reload(); }, 50); }
+      if (q && q.total > 0) {
+        var qClient = nameEl && nameEl.value.trim() ? nameEl.value.trim() : null;
+        L.createProject(name, Math.round(q.total*100)/100, {
+          serviceId: q.serviceId || null, serviceName: q.service || null,
+          clientName: qClient
+        });
+        location.hash = "#/projetos"; setTimeout(function(){ location.reload(); }, 50);
+      }
     } else if (action === "service-add") {
       var gv = function(id){ var e=document.getElementById(id); return e ? e.value.trim() : ""; };
       var gn = function(id){ return Number(gv(id).replace(/\./g,"").replace(",",".")) || 0; };
@@ -1056,6 +1076,29 @@
         L.setMeta("user","me","equipment", JSON.stringify(items));
         setTimeout(function(){ location.reload(); }, 50);
       } else rtAlert("Preencha nome e valor do equipamento.");
+    } else if (action === "project-edit") {
+      if (window.__rtProjectModal) window.__rtProjectModal.openEdit(el.getAttribute("data-key"));
+    } else if (action === "freela-save") {
+      var edF = null; try { edF = JSON.parse(sessionStorage.getItem("rt.editing") || "null"); } catch(e) {}
+      var nameF = ((document.getElementById("rt-edit-name") || {}).value || "").trim();
+      if (!edF || !nameF) { rtAlert("Informe o nome do cliente freela."); return; }
+      var rF = L.renameFreela(edF.id, nameF);
+      if (!rF.ok) { rtAlert(rF.error); return; }
+      if (window.__rtEdit) window.__rtEdit.set(null);
+      setTimeout(function(){ location.reload(); }, 50);
+    } else if (action === "freela-archive") {
+      var fId = el.getAttribute("data-id");
+      var fCur = L.freelaClients().find(function(c){ return c.id === fId; });
+      if (fCur) L.setFreelaArchived(fId, !fCur.archived);
+      setTimeout(function(){ location.reload(); }, 50);
+    } else if (action === "freela-delete") {
+      var fDelId = el.getAttribute("data-id"), fDelName = el.getAttribute("data-name") || "este freela";
+      rtConfirm('Excluir o cadastro de "' + fDelName + '"? Os projetos e o tempo dele continuam, com o nome do cliente guardado no projeto.', "Excluir")
+        .then(function(confirmed){
+          if (!confirmed) return;
+          L.deleteFreela(fDelId);
+          setTimeout(function(){ location.reload(); }, 50);
+        });
     } else if (action === "freela-add") {
       var fNameEl = document.getElementById("rt-freela-name");
       var fName = fNameEl ? fNameEl.value.trim() : "";
@@ -1451,7 +1494,7 @@
     var diag = diagKey && window.RTI18N ? RTI18N.t(diagKey) : diagKey;
     var el = document.getElementById("rt-quote-result");
     if (el) el.textContent = window.RTI18N ? RTI18N.t("quoteTotal",{total:M.fmtMoney(total),hours:hours,perHour:M.fmtMoney(perHour),diag:diag,deposit:M.fmtMoney(total/2)}) : "Total " + M.fmtMoney(total);
-    return { total: total, hours: hours, perHour: perHour, service: sv.name };
+    return { total: total, hours: hours, perHour: perHour, service: sv.name, serviceId: sv.id };
   }
   document.addEventListener("input", function(e){ if (e.target && e.target.id && e.target.id.indexOf("rt-quote-") === 0) quoteCalc(); });
   document.addEventListener("input", function(e){
