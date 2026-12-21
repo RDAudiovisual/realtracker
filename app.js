@@ -1217,6 +1217,32 @@
   function editBtn(list,id){ return '<button type="button" class="btn btn-sm" data-rt-action="edit-start" data-list="'+list+'" data-id="'+attr(id)+'">Editar</button> '; }
   function saveCancelBtns(action){ return '<button type="button" class="btn btn-sm btn-primary" data-rt-action="'+action+'">Salvar</button> <button type="button" class="btn btn-sm" data-rt-action="edit-cancel">Cancelar</button>'; }
 
+  /* Pipeline (0.3.2.6, desenho do Ruan): coluna select em Projetos.
+     Etapas padrão = workflow dele; lista editável (meta user|me|pipelineStages)
+     e valor por projeto em meta project|<key>|pipeline. */
+  var PIPELINE_DEFAULT = ["A fazer","Organização","Download","Decupagem","Importação","Sync","Montagem","Revisão","Entrega"];
+  function pipelineStages() {
+    try {
+      var raw = window.TTLocal ? TTLocal.meta("user","me","pipelineStages") : null;
+      var list = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(list) && list.length) return list.map(String).filter(Boolean);
+    } catch(e) {}
+    return PIPELINE_DEFAULT.slice();
+  }
+  function pipelineOf(d, key) {
+    var rec = d.state.meta["project|" + key + "|pipeline"];
+    var v = rec && rec.value ? String(rec.value) : "";
+    return v || pipelineStages()[0];
+  }
+  function pipelineSelect(d, key) {
+    var cur = pipelineOf(d, key);
+    var stages = pipelineStages();
+    if (stages.indexOf(cur) < 0) stages = [cur].concat(stages);
+    return '<select class="select rt-pipeline" data-pipeline="' + attr(key) + '" aria-label="Pipeline">' +
+      stages.map(function(s){ return '<option value="' + attr(s) + '"' + (s === cur ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join("") + '</select>';
+  }
+  window.__rtPipeline = { stages: pipelineStages, defaults: PIPELINE_DEFAULT.slice() };
+
   function viewProjects() {
     var d = data();
     var allSum = M.summarize(d.segments, {});
@@ -1236,23 +1262,26 @@
         '<td><label class="rt-field"><span>Nome do projeto</span><input id="rt-edit-name" class="input" value="' + attr(p.name) + '"></label>' +
         '<label class="rt-field"><span>Cliente fixo</span><select id="rt-edit-client" class="select">' + fcOpts + '</select></label>' +
         '<label class="rt-field"><span>Tipo de atividade</span><select id="rt-edit-activity" class="select">' + fcTypeOpts + '</select></label></td>' +
+        '<td>' + pipelineSelect(d, p.key) + '</td>' +
         '<td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs + '</td>' +
         '<td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td>' +
-        '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td><td></td>' +
+        '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td>' +
         '<td class="num">' + saveCancelBtns("project-save") + '</td></tr>';
       var fcName = p.clientKey ? (fixedClientById(p.clientKey) || {}).name : null;
-      return '<tr>' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
+      return '<tr class="is-link rt-project-row" data-rt-row-open="' + attr(p.key) + '">' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') +
         (fcName ? ' <span class="pill is-live">Cliente fixo: ' + esc(fcName) + '</span>' : '') +
-        '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
+        '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
-        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num">' + editBtn("projects", p.key) + '<button type="button" class="btn btn-sm" data-rt-action="open-project" data-key="' + attr(p.key) + '">Abrir</button> ' +
+        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? 'Pago' : 'A receber') + '</button></td><td class="num">' + editBtn("projects", p.key) +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Projetos</h1></div>' +
-      '<div class="card"><h2>Todos os projetos</h2>' + selToolbar("projects") + '<table class="table"><thead><tr>' + selHead("projects") + '<th>Projeto</th><th class="num">Tempo</th><th class="num">Registros</th><th>Quanto você cobrou</th><th class="num">Sua hora</th><th class="num">Ações</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="6" class="muted table-empty">Nenhum projeto criado ainda.</td></tr>') +
-      '</tbody></table><p class="muted small">Excluir um projeto apaga também os registros de tempo dele. Use para limpar projetos de teste.</p></div>';
+      '<div class="card"><h2>Todos os projetos</h2>' + selToolbar("projects") +
+      '<div class="rt-selbar"><button type="button" class="btn btn-sm" data-rt-action="pipeline-stages-edit">Editar etapas do pipeline</button></div>' +
+      '<div class="rt-table-wrap"><table class="table rt-projects-table"><thead><tr>' + selHead("projects") + '<th>Projeto</th><th>Pipeline</th><th class="num">Tempo</th><th class="num">Registros</th><th>Quanto você cobrou</th><th class="num">Sua hora</th><th>Pagamento</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="8" class="muted table-empty">Nenhum projeto criado ainda.</td></tr>') +
+      '</tbody></table></div><p class="muted small">Clique na linha para abrir o projeto. Excluir um projeto apaga também os registros de tempo dele. Use para limpar projetos de teste.</p></div>';
   }
 
   /* Indicadores do topo (desenho do Ruan): pílulas/cards lado a lado.
@@ -2073,6 +2102,8 @@
       '<span class="money rt-unit"><input class="input" inputmode="numeric" data-meta="user|me|breakMinutes" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","breakMinutes"))||15)) + '"><span>min</span></span></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Horas de trabalho por dia</div><div class="opt-sub">Sua jornada diária, para comparar com o tempo real no programa.</div></div>' +
       '<span class="money rt-unit"><input class="input" inputmode="decimal" data-meta="user|me|dailyHours" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","dailyHours"))||8)) + '"><span>h</span></span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Jornada de hoje</div><div class="opt-sub" id="rt-day-plan-summary">Jornada e almoço do dia.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="day-plan-open">Como vai ser hoje?</button></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo real no programa hoje</div><div class="opt-sub" id="rt-today-actual">Calculando…</div></div></div></div>' +
       '<div class="card"><h2>Aparência</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Tema</div><div class="opt-sub">Claro, escuro vantablack ou automático pelo sistema.</div></div>' +
@@ -2084,7 +2115,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.5. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.6. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

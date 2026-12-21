@@ -162,7 +162,7 @@
         input = document.createElement("input");
         input.type = "text";
         input.value = opts.value || "";
-        input.maxLength = 100;
+        input.maxLength = 300;
         input.style.cssText = "box-sizing:border-box;width:100%;height:44px;padding:0 13px;margin:0 0 22px;border:1px solid #3f3f46;border-radius:8px;outline:none;background:#09090b;color:#fff;font:inherit;font-size:14px";
         panel.appendChild(input);
       }
@@ -252,7 +252,7 @@
     input.type = "text";
     input.placeholder = "Nome do projeto";
     input.required = true;
-    input.maxLength = 100;
+    input.maxLength = 300;
     input.style.cssText = [
       "box-sizing:border-box",
       "width:100%",
@@ -971,7 +971,18 @@
     var el = e.target.closest ? e.target.closest("[data-rt-action]") : null;
     if (!el) return;
     var action = el.getAttribute("data-rt-action");
-    if (action === "open-project") {
+    if (action === "day-plan-open") {
+      openDayPlan();
+    } else if (action === "pipeline-stages-edit") {
+      var stagesNow = window.__rtPipeline ? window.__rtPipeline.stages() : [];
+      rtPrompt("Etapas do pipeline, separadas por vírgula:", stagesNow.join(", ")).then(function(text){
+        if (text == null) return;
+        var list = String(text).split(",").map(function(x){ return x.trim(); }).filter(Boolean);
+        if (!list.length) { rtAlert("Deixe pelo menos uma etapa no pipeline."); return; }
+        L.setMeta("user", "me", "pipelineStages", JSON.stringify(list));
+        setTimeout(function(){ location.reload(); }, 50);
+      });
+    } else if (action === "open-project") {
       location.hash = "#/projeto/" + encodeURIComponent(el.getAttribute("data-key"));
     } else if (action === "delete-project") {
       var key = el.getAttribute("data-key");
@@ -1153,6 +1164,99 @@
       location.reload();
     }
   }, true);
+
+
+  /* --- Jornada do dia (0.3.2.6, desenho do Ruan) ---
+     Modal diário "Como vai ser hoje?": Jornada de Trabalho começo/fim e
+     Horário de almoço começo/fim, Cancelar/Salvar. Abre uma vez por dia
+     (depois do onboarding); Cancelar usa o padrão e não reabre no mesmo dia.
+     Salvo em meta user|me|dayPlan (dia) e dayPlanDefault (padrão). */
+  function dayKeyLocal(d) {
+    d = d || new Date();
+    var m = String(d.getMonth() + 1), dd = String(d.getDate());
+    return d.getFullYear() + "-" + (m.length < 2 ? "0" + m : m) + "-" + (dd.length < 2 ? "0" + dd : dd);
+  }
+  function readDayPlan(field) {
+    try { var v = L.meta("user", "me", field); return v ? JSON.parse(v) : null; } catch(e) { return null; }
+  }
+  function dayPlanDefaults() {
+    var d = readDayPlan("dayPlanDefault") || {};
+    return {
+      workStart: d.workStart || "08:00", workEnd: d.workEnd || "19:00",
+      lunchStart: d.lunchStart || "12:00", lunchEnd: d.lunchEnd || "13:00"
+    };
+  }
+  function todayPlan() {
+    var plan = readDayPlan("dayPlan");
+    return plan && plan.date === dayKeyLocal() ? plan : null;
+  }
+  function fillDayPlanSummary() {
+    var el = document.getElementById("rt-day-plan-summary");
+    if (!el) return;
+    var plan = todayPlan() || dayPlanDefaults();
+    var tr = function(t){ return window.RTI18N ? RTI18N.translateText(t) : t; };
+    el.textContent = tr("Jornada") + " " + plan.workStart + "–" + plan.workEnd + " · " + tr("Almoço") + " " + plan.lunchStart + "–" + plan.lunchEnd;
+  }
+  function openDayPlan() {
+    if (document.getElementById("rt-day-plan")) return;
+    var cur = todayPlan() || dayPlanDefaults();
+    var tr = function(t){ return window.RTI18N ? RTI18N.translateText(t) : t; };
+    var overlay = document.createElement("div");
+    overlay.id = "rt-day-plan";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:100002;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.72);backdrop-filter:blur(6px)";
+    var panel = document.createElement("div");
+    panel.style.cssText = "width:100%;max-width:440px;padding:30px 28px;border:1px solid #333;border-radius:18px;background:#18181b;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.5);font-family:inherit;text-align:center";
+    function timeField(id, label, value) {
+      return '<label style="display:flex;flex-direction:column;gap:7px;flex:1;min-width:0;text-align:left">' +
+        '<span style="font-size:12px;color:#a1a1aa;font-weight:500;white-space:nowrap">' + label + '</span>' +
+        '<input id="' + id + '" type="time" value="' + value + '" style="box-sizing:border-box;width:100%;height:44px;padding:0 12px;border:1px solid #3f3f46;border-radius:999px;outline:none;background:#09090b;color:#fff;font:inherit;font-size:15px;text-align:center"></label>';
+    }
+    panel.innerHTML =
+      '<h2 style="margin:0 0 22px;font-size:21px;font-weight:600">' + tr("Como vai ser hoje?") + '</h2>' +
+      '<div style="font-size:14px;margin:0 0 10px">' + tr("Jornada de Trabalho") + '</div>' +
+      '<div style="display:flex;gap:14px;margin:0 0 20px">' + timeField("rt-day-work-start", tr("Início"), cur.workStart) + timeField("rt-day-work-end", tr("Fim"), cur.workEnd) + '</div>' +
+      '<div style="font-size:14px;margin:0 0 10px">' + tr("Horário de almoço") + '</div>' +
+      '<div style="display:flex;gap:14px;margin:0 0 26px">' + timeField("rt-day-lunch-start", tr("Início"), cur.lunchStart) + timeField("rt-day-lunch-end", tr("Fim"), cur.lunchEnd) + '</div>' +
+      '<div style="display:flex;gap:14px;justify-content:center">' +
+      '<button type="button" id="rt-day-cancel" style="height:42px;padding:0 26px;border:1px solid #3f3f46;border-radius:999px;background:transparent;color:#fff;cursor:pointer;font:inherit">' + tr("Cancelar") + '</button>' +
+      '<button type="button" id="rt-day-save" style="height:42px;padding:0 26px;border:1px solid #FB3640;border-radius:999px;background:#FB3640;color:#fff;cursor:pointer;font:inherit;font-weight:600">' + tr("Salvar") + '</button></div>';
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+    function close() { document.removeEventListener("keydown", onKey); overlay.remove(); }
+    function onKey(e) { if (e.key === "Escape") cancel(); }
+    function cancel() {
+      L.setMeta("user", "me", "dayPlanDismissed", dayKeyLocal());
+      close();
+    }
+    document.addEventListener("keydown", onKey);
+    overlay.addEventListener("click", function(e){ if (e.target === overlay) cancel(); });
+    panel.querySelector("#rt-day-cancel").addEventListener("click", cancel);
+    panel.querySelector("#rt-day-save").addEventListener("click", function(){
+      var v = function(id){ return panel.querySelector(id).value; };
+      var plan = { date: dayKeyLocal(), workStart: v("#rt-day-work-start"), workEnd: v("#rt-day-work-end"),
+        lunchStart: v("#rt-day-lunch-start"), lunchEnd: v("#rt-day-lunch-end") };
+      var mins = function(t){ var a = String(t || "").split(":"); return a.length === 2 ? Number(a[0]) * 60 + Number(a[1]) : NaN; };
+      var ws = mins(plan.workStart), we = mins(plan.workEnd), ls = mins(plan.lunchStart), le = mins(plan.lunchEnd);
+      if (!isFinite(ws) || !isFinite(we) || !isFinite(ls) || !isFinite(le) || we <= ws || le <= ls || ls < ws || le > we) {
+        rtAlert("Confira os horários: o fim precisa ser depois do início e o almoço dentro da jornada.");
+        return;
+      }
+      L.setMeta("user", "me", "dayPlan", JSON.stringify(plan));
+      L.setMeta("user", "me", "dayPlanDefault", JSON.stringify({ workStart: plan.workStart, workEnd: plan.workEnd, lunchStart: plan.lunchStart, lunchEnd: plan.lunchEnd }));
+      L.setMeta("user", "me", "dayPlanDismissed", "");
+      close();
+      fillDayPlanSummary();
+    });
+    var first = panel.querySelector("#rt-day-work-start");
+    if (first) first.focus();
+  }
+  function maybeOpenDayPlan() {
+    if (!L.meta("user", "me", "onboardingDone")) return;
+    if (todayPlan()) return;
+    if (L.meta("user", "me", "dayPlanDismissed") === dayKeyLocal()) return;
+    openDayPlan();
+  }
+  window.__rtDayPlan = { open: openDayPlan, today: todayPlan, defaults: dayPlanDefaults };
 
   function onboarding() {
     if (L.meta("user", "me", "onboardingDone")) return;
@@ -1430,7 +1534,22 @@
     if (monthlyIn && !monthlyIn.value) monthlyIn.value = String(Math.round(c.mensal)).replace(".", ",");
   });
 
+  document.addEventListener("click", function(e){
+    var row = e.target.closest ? e.target.closest("[data-rt-row-open]") : null;
+    if (!row) return;
+    if (e.target.closest("button,input,select,textarea,a,label")) return;
+    location.hash = "#/projeto/" + encodeURIComponent(row.getAttribute("data-rt-row-open"));
+  });
+  document.addEventListener("change", function(e){
+    var sel = e.target;
+    if (!sel.getAttribute || !sel.getAttribute("data-pipeline")) return;
+    L.setMeta("project", sel.getAttribute("data-pipeline"), "pipeline", sel.value);
+  });
+
   refresh();
   onboarding();
+  maybeOpenDayPlan();
+  fillDayPlanSummary();
+  setInterval(fillDayPlanSummary, 1000);
   setInterval(refresh, 1000);
 })();

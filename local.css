@@ -197,3 +197,8 @@ select.rt-dd-native{display:none!important}
 .rt-icon-plus svg{width:24px;height:24px}
 @media(max-width:1180px){.live-text{max-width:130px}.rt-phase{display:none}}
 .rt-lock-note{font-size:11px;color:var(--muted,#a1a1aa);white-space:nowrap}
+
+/* 0.3.2.6 — Pipeline em Projetos (desenho do Ruan) */
+.rt-projects-table{min-width:980px}
+.rt-pipeline{min-width:140px;max-width:180px;height:36px;border-radius:999px;padding:0 32px 0 14px;font-size:13px}
+.rt-project-row{cursor:pointer}
