@@ -323,6 +323,13 @@ function saveTimer() {
       opts = opts || {};
       name = String(name || "").trim();
       if (!name) return null;
+      /* Idempotência do modal (0.3.2.12): o mesmo clique repetido carrega
+         o mesmo clientRequestId e devolve o projeto já criado, em vez de
+         duplicar. */
+      if (opts.clientRequestId) {
+        var already = projects.find(function(x){ return x.clientRequestId === opts.clientRequestId; });
+        if (already) return already;
+      }
 
       var p = {
         key: "local:" + M.uuid(),
@@ -330,7 +337,7 @@ function saveTimer() {
         status: "active"
       };
       if (opts.clientKey) { p.clientKey = opts.clientKey; p.activityType = M.ACTIVITY_TYPES.indexOf(opts.activityType) !== -1 ? opts.activityType : "criacao"; }
-      ["freelaKey","clientName","serviceId","serviceName","startDate","dueDate"].forEach(function(f){
+      ["freelaKey","clientName","serviceId","serviceName","startDate","dueDate","clientRequestId"].forEach(function(f){
         if (opts[f]) p[f] = opts[f];
       });
 
@@ -393,6 +400,41 @@ function saveTimer() {
       list.push(c);
       saveFreelaClients(list);
       return c;
+    },
+    /* Cliente fixo pelo modal (0.3.2.12): reutiliza cadastro com o mesmo
+       nome (sem diferenciar maiúsculas/espaços) ou cria um novo com os
+       campos mínimos; escopo/valores continuam editáveis em Clientes Fixos. */
+    ensureFixedClient: function(data) {
+      data = data || {};
+      var name = String(data.name || "").trim();
+      if (!name) return { ok:false, error:"Informe o nome do cliente fixo." };
+      var list = fixedClients();
+      var found = list.find(function(c){
+        return String(c.name || "").trim().toLowerCase() === name.toLowerCase();
+      });
+      if (found) return { ok:true, client:found, reused:true };
+      var now = new Date();
+      var client = {
+        id: "fc:" + M.uuid(),
+        name: name,
+        paymentType: ["dinheiro","permuta","misto"].indexOf(data.paymentType) >= 0 ? data.paymentType : "dinheiro",
+        monthlyValue: Math.max(0, Number(data.monthlyValue) || 0),
+        barterValue: Math.max(0, Number(data.barterValue) || 0),
+        barterDescription: String(data.barterDescription || "").trim(),
+        barterQty: Math.max(0, Number(data.barterQty) || 0),
+        barterPeriod: data.barterPeriod === "semana" ? "semana" : "mes",
+        dueDay: data.dueDay ? Number(data.dueDay) : null,
+        status: "ativo",
+        planOrigin: "",
+        startMonth: data.startMonth || (now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0")),
+        alterationsPerDelivery: data.alterationsPerDelivery != null ? Math.max(0, Math.round(Number(data.alterationsPerDelivery) || 0)) : 1,
+        extraPercent: data.extraPercent != null ? Math.max(0, Number(data.extraPercent) || 0) : 20,
+        ruleText: String(data.ruleText || "").trim(),
+        scope: Array.isArray(data.scope) ? data.scope : []
+      };
+      list.push(client);
+      saveFixedClients(list);
+      return { ok:true, client:client, reused:false };
     },
     renameFreela: function(id, name) {
       name = String(name || "").trim();

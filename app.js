@@ -1275,26 +1275,31 @@
         '<td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs + '</td>' +
         '<td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td>' +
         '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td>' +
-        '<td class="num">' + saveCancelBtns("project-save") + '</td></tr>';
+        '<td colspan="2" class="muted small">Pagamento e entrega ficam na linha do projeto.</td>' +
+        '<td class="num rt-actions-cell">' + saveCancelBtns("project-save") + '</td></tr>';
       var fcName = p.clientKey ? (fixedClientById(p.clientKey) || {}).name : null;
       var clientPill = fcName ? ' <span class="pill is-live">Cliente fixo: ' + esc(fcName) + '</span>'
         : (p.clientName ? ' <span class="pill">Freela: ' + esc(p.clientName) + '</span>' : '');
       var svcPill = p.serviceName ? ' <span class="pill">' + esc(p.serviceName) + '</span>' : '';
       var datePill = (p.startDate || p.dueDate)
         ? ' <span class="pill">' + esc(p.startDate ? fmtDateKey(p.startDate) : "—") + " → " + esc(p.dueDate ? fmtDateKey(p.dueDate) : "—") + '</span>' : '';
+      var paidRec = d.state.meta['project|' + p.key + '|paid'];
+      var paidAtRec = d.state.meta['project|' + p.key + '|paidAt'];
+      var deliveredRec = d.state.meta['project|' + p.key + '|deliveredAt'];
       return '<tr class="is-link rt-project-row" data-rt-row-open="' + attr(p.key) + '">' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') + clientPill + svcPill + datePill +
         '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
-        '</td><td><button type="button" class="btn btn-sm" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + (d.state.meta['project|'+p.key+'|paid'] && d.state.meta['project|'+p.key+'|paid'].value ? ((d.state.meta['project|'+p.key+'|paidAt'] || {}).value ? 'Pago em ' + fmtDateKey(d.state.meta['project|'+p.key+'|paidAt'].value) : 'Pago') : 'A receber') + '</button> ' +
-        '<button type="button" class="btn btn-sm" data-rt-action="toggle-delivered" data-key="' + attr(p.key) + '">' + ((d.state.meta['project|'+p.key+'|deliveredAt'] || {}).value ? 'Entregue em ' + fmtDateKey(d.state.meta['project|'+p.key+'|deliveredAt'].value) : 'Entregar') + '</button></td><td class="num"><button type="button" class="btn btn-sm" data-rt-action="project-edit" data-key="' + attr(p.key) + '">Editar</button> ' +
+        '</td><td class="rt-status-cell"><button type="button" class="btn btn-sm rt-status-btn" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + projectPaymentLabel(p, Boolean(paidRec && paidRec.value), paidAtRec && paidAtRec.value) + '</button></td>' +
+        '<td class="rt-status-cell"><button type="button" class="btn btn-sm rt-status-btn" data-rt-action="toggle-delivered" data-key="' + attr(p.key) + '">' + (deliveredRec && deliveredRec.value ? 'Entregue em ' + fmtDateKey(deliveredRec.value) : 'Entregar') + '</button></td>' +
+        '<td class="num rt-actions-cell"><button type="button" class="btn btn-sm" data-rt-action="project-edit" data-key="' + attr(p.key) + '">Editar</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-project" data-key="' + attr(p.key) + '" data-name="' + attr(p.name) + '">Excluir</button></td></tr>';
     }).join("");
     return '<div class="head"><h1>Projetos</h1></div>' +
       '<div class="card"><h2>Todos os projetos</h2>' + selToolbar("projects") +
       '<div class="rt-selbar"><button type="button" class="btn btn-sm" data-rt-action="pipeline-stages-edit">Editar etapas do pipeline</button></div>' +
-      '<div class="rt-table-wrap"><table class="table rt-projects-table"><thead><tr>' + selHead("projects") + '<th>Projeto</th><th>Pipeline</th><th class="num">Tempo</th><th class="num">Registros</th><th>Quanto você cobrou</th><th class="num">Sua hora</th><th>Pagamento</th><th class="num">Ações</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="8" class="muted table-empty">Nenhum projeto criado ainda.</td></tr>') +
+      '<div class="rt-table-wrap"><table class="table rt-projects-table"><thead><tr>' + selHead("projects") + '<th>Projeto</th><th>Pipeline</th><th class="num">Tempo</th><th class="num">Registros</th><th>Quanto você cobrou</th><th class="num">Sua hora</th><th>Pagamento</th><th>Entrega</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="9" class="muted table-empty">Nenhum projeto criado ainda.</td></tr>') +
       '</tbody></table></div><p class="muted small">Clique na linha para abrir o projeto. Excluir um projeto apaga também os registros de tempo dele. Use para limpar projetos de teste.</p></div>';
   }
 
@@ -1344,7 +1349,7 @@
             '<td class="num">' + fmtDateKey(p.startDate) + '</td>' +
             '<td class="num">' + fmtDateKey(p.dueDate) + '</td>' +
             '<td class="num">' + (charged != null ? M.fmtMoney(charged) : "—") + '</td>' +
-            '<td>' + (paid && paid.value ? "Pago" : "A receber") + '</td></tr>';
+            '<td>' + projectPaymentLabel(p, Boolean(paid && paid.value), (d.state.meta["project|" + p.key + "|paidAt"] || {}).value) + '</td></tr>';
         }).join("");
       html += '<div class="card"><h2>' + g[1] + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Projeto</th><th>Pipeline</th><th class="num">Início / material</th><th class="num">Entrega</th><th class="num">Quanto você cobrou</th><th>Pagamento</th></tr></thead><tbody>' +
         (rows || '<tr><td colspan="6" class="muted table-empty">Nada aqui.</td></tr>') +
@@ -1580,6 +1585,44 @@
     try { var x = JSON.parse(settings().fixedClientEvents || "[]"); return Array.isArray(x) ? x : []; } catch (e) { return []; }
   }
   function fixedClientById(id) { return fixedClients().find(function (c) { return c.id === id; }) || null; }
+  /* Permuta (0.3.2.12): cliente fixo pode pagar em dinheiro, permuta ou
+     misto. monthlyValue continua sendo a parte em DINHEIRO (legado nasce
+     dinheiro); barterValue é só valor equivalente do benefício e nunca
+     entra em faturado/previsão de caixa. */
+  var PAYMENT_TYPES = { dinheiro: "Dinheiro", permuta: "Permuta", misto: "Misto" };
+  function fixedPaymentType(client) {
+    var t = client && client.paymentType;
+    return PAYMENT_TYPES[t] ? t : "dinheiro";
+  }
+  function fixedCashMonthly(client) {
+    return fixedPaymentType(client) === "permuta" ? 0 : Math.max(0, Number(client && client.monthlyValue) || 0);
+  }
+  function fixedBarterMonthly(client) {
+    return fixedPaymentType(client) === "dinheiro" ? 0 : Math.max(0, Number(client && client.barterValue) || 0);
+  }
+  function fixedContractMonthly(client) { return fixedCashMonthly(client) + fixedBarterMonthly(client); }
+  function fixedBarterText(client) {
+    if (!client || fixedPaymentType(client) === "dinheiro") return "";
+    var qty = Number(client.barterQty) || 0;
+    var period = client.barterPeriod === "semana" ? "semana" : "mês";
+    var parts = [];
+    if (qty > 0) parts.push(numVal(qty) + "x/" + period);
+    if (client.barterDescription) parts.push(String(client.barterDescription));
+    return parts.join(" · ");
+  }
+  function fixedPaymentSummary(client) {
+    var t = fixedPaymentType(client);
+    if (t === "dinheiro") return M.fmtMoney(fixedCashMonthly(client));
+    if (t === "permuta") return "Permuta · " + M.fmtMoney(fixedBarterMonthly(client)) + " equivalente";
+    return M.fmtMoney(fixedCashMonthly(client)) + " + permuta " + M.fmtMoney(fixedBarterMonthly(client));
+  }
+  function projectPaymentLabel(p, paid, paidAt) {
+    var client = p && p.clientKey ? fixedClientById(p.clientKey) : null;
+    var t = client ? fixedPaymentType(client) : "dinheiro";
+    if (t === "permuta") return paid ? (paidAt ? "Permuta recebida em " + fmtDateKey(paidAt) : "Permuta recebida") : "Permuta pendente";
+    if (t === "misto") return paid ? (paidAt ? "Misto recebido em " + fmtDateKey(paidAt) : "Misto recebido") : "Misto pendente";
+    return paid ? (paidAt ? "Pago em " + fmtDateKey(paidAt) : "Pago") : "A receber";
+  }
   function ymKey(y, m) { return y + "-" + ("0" + (m + 1)).slice(-2); }
   function ymOf(ts) { var d = new Date(ts); return ymKey(d.getFullYear(), d.getMonth()); }
   function deliveryStatus(ev, events, now) {
@@ -1630,10 +1673,15 @@
       return acc + Math.max(0, e.included != null ? Number(e.included) : Number(client.alterationsPerDelivery) || 0);
     }, 0);
     var extras = monthAlterations.filter(function (e) { return extraById[e.id]; }).length;
-    var monthly = Number(client.monthlyValue) || 0;
+    var monthlyCash = fixedCashMonthly(client);
+    var monthlyBarter = fixedBarterMonthly(client);
+    var monthly = monthlyCash + monthlyBarter;
     var pct = client.extraPercent != null ? Number(client.extraPercent) : 20;
     var extraUnit = monthly * pct / 100;
     var extrasValue = extras * extraUnit;
+    var cashShare = monthly > 0 ? monthlyCash / monthly : 1;
+    var extrasCash = extrasValue * cashShare;
+    var extrasBarter = extrasValue - extrasCash;
     var perHourWith = total > 0 ? (monthly + extrasValue) / (total / 3600) : null;
     var perHourWithout = total > 0 ? monthly / (total / 3600) : null;
     var lv = priceLevels();
@@ -1650,7 +1698,10 @@
       deliveredByItem: deliveredByItem, includedGranted: includedGranted,
       used: monthAlterations.length, includedUsed: monthAlterations.length - extras,
       extras: extras, extraUnit: extraUnit, extraPercent: pct, extrasValue: extrasValue,
-      monthly: monthly, perHourWith: perHourWith, perHourWithout: perHourWithout,
+      extrasCash: extrasCash, extrasBarter: extrasBarter,
+      monthly: monthly, monthlyCash: monthlyCash, monthlyBarter: monthlyBarter,
+      paymentType: fixedPaymentType(client),
+      perHourWith: perHourWith, perHourWithout: perHourWithout,
       levels: lv, diag: diag, extraById: extraById,
       remainingIncluded: grants.reduce(function (a, g) { return a + g.remaining; }, 0)
     };
@@ -1663,12 +1714,23 @@
     if ((client.status || "ativo") === "ativo") return true;
     return Boolean(client.statusSinceMonth && ym < client.statusSinceMonth);
   }
-  function fixedRevenueMonth(client, y, m, segments, events) {
+  function fixedRevenueMonthParts(client, y, m, segments, events) {
     var st = fixedStats(client, y, m, segments, events);
-    return (fixedMonthlyCounts(client, y, m) ? st.monthly : 0) + st.extrasValue;
+    var counts = fixedMonthlyCounts(client, y, m);
+    return {
+      cash: (counts ? st.monthlyCash : 0) + st.extrasCash,
+      barter: (counts ? st.monthlyBarter : 0) + st.extrasBarter
+    };
+  }
+  function fixedRevenueMonth(client, y, m, segments, events) {
+    var parts = fixedRevenueMonthParts(client, y, m, segments, events);
+    return parts.cash + parts.barter;
   }
   window.__rtFixed = { clients: fixedClients, events: fixedEvents, stats: fixedStats,
-    deliveryStatus: deliveryStatus, revenueMonth: fixedRevenueMonth, labels: ACTIVITY_LABEL };
+    deliveryStatus: deliveryStatus, revenueMonth: fixedRevenueMonth,
+    revenueMonthParts: fixedRevenueMonthParts, paymentType: fixedPaymentType,
+    cashMonthly: fixedCashMonthly, barterMonthly: fixedBarterMonthly,
+    contractMonthly: fixedContractMonthly, labels: ACTIVITY_LABEL };
 
   function scopeRowHtml(item) {
     item = item || { name: "", qty: "" };
@@ -1686,15 +1748,27 @@
     var statusOpts = Object.keys(FIXED_STATUS).map(function (k) {
       return '<option value="' + k + '"' + ((client.status || "ativo") === k ? " selected" : "") + ">" + FIXED_STATUS[k] + "</option>";
     }).join("");
+    var paymentType = fixedPaymentType(client);
+    var paymentOpts = Object.keys(PAYMENT_TYPES).map(function (k) {
+      return '<option value="' + k + '"' + (paymentType === k ? " selected" : "") + ">" + PAYMENT_TYPES[k] + "</option>";
+    }).join("");
+    var barterPeriodOpts = [["semana", "por semana"], ["mes", "por mês"]].map(function (o) {
+      return '<option value="' + o[0] + '"' + ((client.barterPeriod || "mes") === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+    }).join("");
     return '<div class="rt-form-grid">' +
       '<label class="rt-field rt-span2"><span>Nome do cliente</span><input id="' + prefix + '-name" class="input" value="' + attr(client.name || "") + '" placeholder="Nome do cliente fixo"></label>' +
-      '<label class="rt-field"><span>Valor mensal (R$)</span><span class="money"><span>R$</span><input id="' + prefix + '-monthly" class="input" inputmode="decimal" value="' + attr(moneyValue(client.monthlyValue)) + '" placeholder="0"></span></label>' +
+      '<label class="rt-field"><span>Forma de pagamento</span><select id="' + prefix + '-payment-type" class="select" data-fc-payment-type="' + prefix + '">' + paymentOpts + '</select><span class="rt-hint">Permuta não entra como dinheiro em caixa.</span></label>' +
+      '<label class="rt-field" data-fc-cash-field="' + prefix + '"><span>Valor mensal em dinheiro (R$)</span><span class="money"><span>R$</span><input id="' + prefix + '-monthly" class="input" inputmode="decimal" value="' + attr(moneyValue(client.monthlyValue)) + '" placeholder="0"></span></label>' +
+      '<label class="rt-field" data-fc-barter-field="' + prefix + '"><span>Valor equivalente da permuta (R$/mês)</span><span class="money"><span>R$</span><input id="' + prefix + '-barter-value" class="input" inputmode="decimal" value="' + attr(moneyValue(client.barterValue)) + '" placeholder="0"></span></label>' +
+      '<label class="rt-field rt-span2" data-fc-barter-field="' + prefix + '"><span>O que você recebe na permuta</span><input id="' + prefix + '-barter-description" class="input" value="' + attr(client.barterDescription || "") + '" placeholder="Ex.: aula de inglês de 1h"></label>' +
+      '<label class="rt-field" data-fc-barter-field="' + prefix + '"><span>Quantidade da permuta</span><input id="' + prefix + '-barter-qty" class="input" inputmode="decimal" value="' + attr(client.barterQty != null ? numVal(client.barterQty) : "") + '" placeholder="Ex.: 1"></label>' +
+      '<label class="rt-field" data-fc-barter-field="' + prefix + '"><span>Periodicidade da permuta</span><select id="' + prefix + '-barter-period" class="select">' + barterPeriodOpts + '</select></label>' +
       '<label class="rt-field"><span>Dia de vencimento</span><input id="' + prefix + '-due" class="input" inputmode="numeric" min="1" max="31" value="' + attr(client.dueDay || "") + '" placeholder="Ex.: 10"></label>' +
       '<label class="rt-field"><span>Situação</span><select id="' + prefix + '-status" class="select">' + statusOpts + "</select></label>" +
       '<label class="rt-field"><span>Plano de origem</span><select id="' + prefix + '-plan" class="select" data-fc-plan="' + prefix + '">' + planOpts + '</select><span class="rt-hint">Só pré-preenche escopo e valor ao cadastrar; depois o cliente é independente.</span></label>' +
       '<label class="rt-field"><span>Início do contrato</span><input id="' + prefix + '-start" type="month" class="input" value="' + attr(client.startMonth || "") + '"></label>' +
       '<label class="rt-field"><span>Alterações incluídas por entrega</span><input id="' + prefix + '-per-delivery" class="input" inputmode="numeric" value="' + attr(client.alterationsPerDelivery != null ? client.alterationsPerDelivery : 1) + '"></label>' +
-      '<label class="rt-field"><span>Alteração extra (% do mensal)</span><input id="' + prefix + '-extra-percent" class="input" inputmode="decimal" value="' + attr(numVal(client.extraPercent != null ? client.extraPercent : 20)) + '"><span class="rt-hint">Padrão 20% do valor mensal do contrato.</span></label>' +
+      '<label class="rt-field"><span>Alteração extra (% do contrato)</span><input id="' + prefix + '-extra-percent" class="input" inputmode="decimal" value="' + attr(numVal(client.extraPercent != null ? client.extraPercent : 20)) + '"><span class="rt-hint">Padrão 20% do valor total do contrato, dinheiro + permuta.</span></label>' +
       '<label class="rt-field rt-span2"><span>Regra de alteração / pagamento (texto)</span><input id="' + prefix + '-rule" class="input" value="' + attr(client.ruleText || "") + '" placeholder="Ex.: 1 rodada por vídeo, retorno em 24h"></label>' +
       "</div>" +
       '<div class="rt-fc-scope" id="' + prefix + '-scope"><div class="rt-fc-scope-head"><strong>Escopo mensal</strong>' +
@@ -1752,12 +1826,14 @@
       }
       return "<tr>" + selCell("fixedClients", c.id) +
         '<td class="name">' + esc(c.name) + ' <span class="pill">' + esc(FIXED_STATUS[c.status || "ativo"] || c.status) + "</span>" +
+        (fixedPaymentType(c) !== "dinheiro" ? ' <span class="pill is-live">' + esc(PAYMENT_TYPES[fixedPaymentType(c)]) + "</span>" : "") +
+        (fixedBarterText(c) ? '<div class="muted small">' + esc(fixedBarterText(c)) + "</div>" : "") +
         (c.dueDay ? '<div class="muted small">Vence dia ' + esc(c.dueDay) + "</div>" : "") + "</td>" +
-        '<td class="num">' + M.fmtMoney(Number(c.monthlyValue) || 0) + "</td>" +
+        '<td class="num">' + esc(fixedPaymentSummary(c)) + "</td>" +
         "<td>" + scopeSummary(c, st) + "</td>" +
         '<td class="num">' + M.fmtHM(st.total) + "</td>" +
         '<td class="num ' + (st.diag ? st.diag.cls : "") + '">' + (st.perHourWith != null ? M.fmtMoney(st.perHourWith) + "/h" : "—") +
-        (st.perHourWithout != null ? '<div class="muted small">só mensalidade ' + M.fmtMoney(st.perHourWithout) + "/h</div>" : "") + "</td>" +
+        (st.perHourWithout != null ? '<div class="muted small">só contrato ' + M.fmtMoney(st.perHourWithout) + "/h</div>" : "") + "</td>" +
         '<td class="num">' + st.used + " usada(s) · " + st.includedGranted + " incluída(s)" +
         (st.extras ? '<div class="is-bad small">' + st.extras + " extra(s) · " + M.fmtMoney(st.extrasValue) + "</div>" : "") + "</td>" +
         '<td class="num">' + editBtn("fixedClients", c.id) +
@@ -1768,7 +1844,7 @@
       '<div class="card"><h2>Novo cliente fixo</h2>' + fixedForm("rt-new-fc", null, "fixed-add", "Adicionar cliente fixo") + "</div>" +
       '<div class="card"><h2>Clientes</h2>' + selToolbar("fixedClients") +
       '<div class="rt-table-wrap"><table class="table"><thead><tr>' + selHead("fixedClients") +
-      '<th>Cliente</th><th class="num">Valor mensal</th><th>Escopo entregue (mês)</th><th class="num">Tempo no mês</th><th class="num">Hora real</th><th class="num">Alterações</th><th class="num">Ações</th></tr></thead><tbody>' +
+      '<th>Cliente</th><th class="num">Contrato mensal</th><th>Escopo entregue (mês)</th><th class="num">Tempo no mês</th><th class="num">Hora real</th><th class="num">Alterações</th><th class="num">Ações</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7" class="muted table-empty">Nenhum cliente fixo cadastrado ainda.</td></tr>') +
       '</tbody></table></div><p class="muted small">Excluir um cliente fixo apaga também os registros de tempo, entregas e alterações dele.</p></div>';
   }
@@ -1799,19 +1875,21 @@
     var stats = '<div class="rt-stats rt-stats-4">' +
       statPill("Hora real (com extras)", st.perHourWith != null ? M.fmtMoney(st.perHourWith) + "/h" : "—",
         st.diag ? '<span class="' + st.diag.cls + '">' + esc(st.diag.label) + "</span>" : "Sem tempo neste mês") +
-      statPill("Hora real (só mensalidade)", st.perHourWithout != null ? M.fmtMoney(st.perHourWithout) + "/h" : "—",
-        M.fmtMoney(st.monthly) + "/mês" + (client.dueDay ? " · vence dia " + client.dueDay : "")) +
+      statPill("Hora real (só contrato)", st.perHourWithout != null ? M.fmtMoney(st.perHourWithout) + "/h" : "—",
+        esc(fixedPaymentSummary(client)) + "/mês" + (fixedBarterText(client) ? " · " + esc(fixedBarterText(client)) : "") + (client.dueDay ? " · vence dia " + client.dueDay : "")) +
       statPill("Tempo total", M.fmtHM(st.total),
         lv ? "Piso " + M.fmtMoney(lv.piso) + "/h · saudável " + M.fmtMoney(lv.saudavel) + "/h · ideal " + M.fmtMoney(lv.ideal) + "/h" : "Preencha Custos para o diagnóstico") +
       statPill("Alterações extras", st.extras + " · " + M.fmtMoney(st.extrasValue),
-        "Extra = " + numVal(st.extraPercent) + "% do mensal (" + M.fmtMoney(st.extraUnit) + " cada)") +
+        "Extra = " + numVal(st.extraPercent) + "% do contrato (" + M.fmtMoney(st.extraUnit) + " cada)") +
       "</div>";
     var editCard = isEditing("fixedClientDetail", client.id)
       ? '<div class="card"><h2>Editar cadastro</h2>' + fixedForm("rt-edit-fc", client, "fixed-save", "Salvar cliente") + "</div>"
       : '<div class="card"><h2>Cadastro</h2><p class="muted">' +
         esc((client.scope || []).map(function (it) { return it.name + " " + (Number(it.qty) || 0) + "/mês"; }).join(" · ") || "Sem escopo") +
+        " · " + esc(PAYMENT_TYPES[fixedPaymentType(client)]) + ": " + esc(fixedPaymentSummary(client)) +
+        (fixedBarterText(client) ? " · " + esc(fixedBarterText(client)) : "") +
         " · " + (Number(client.alterationsPerDelivery) || 0) + " alteração(ões) incluída(s) por entrega · extra " +
-        numVal(st.extraPercent) + "% do mensal" + (client.ruleText ? " · " + esc(client.ruleText) : "") +
+        numVal(st.extraPercent) + "% do contrato" + (client.ruleText ? " · " + esc(client.ruleText) : "") +
         '</p><button type="button" class="btn btn-sm" data-rt-action="edit-start" data-list="fixedClientDetail" data-id="' + attr(client.id) + '">Editar</button></div>';
     var typeRows = ["criacao", "ajuste", "reuniao"].map(function (t) {
       var sec = st.byType[t] || 0;
@@ -1844,7 +1922,7 @@
       '<p>Usadas: <strong>' + st.used + "</strong> · incluídas concedidas no mês: <strong>" + st.includedGranted +
       "</strong> (" + (Number(client.alterationsPerDelivery) || 0) + " por entrega) · incluídas usadas: <strong>" + st.includedUsed +
       '</strong> · extras: <strong class="' + (st.extras ? "is-bad" : "") + '">' + st.extras + "</strong> · a cobrar: <strong>" +
-      M.fmtMoney(st.extrasValue) + "</strong> (" + numVal(st.extraPercent) + "% de " + M.fmtMoney(st.monthly) + " = " +
+      M.fmtMoney(st.extrasValue) + "</strong> (" + numVal(st.extraPercent) + "% de " + M.fmtMoney(st.monthly) + " do contrato = " +
       M.fmtMoney(st.extraUnit) + " por extra)</p>" +
       (client.ruleText ? '<p class="muted small">Regra: ' + esc(client.ruleText) + "</p>" : "") +
       '<button type="button" class="btn btn-sm" data-rt-action="fixed-alteration-add" data-id="' + attr(client.id) + '" data-month="' + ym + '">+ Registrar alteração</button></div>';
@@ -1905,12 +1983,12 @@
     }
     var histRows = histMonths.map(function (mm) {
       var hs = fixedStats(client, mm.y, mm.m, d.segments, events);
-      return "<tr><td>" + esc(cap(fmtMonth.format(new Date(mm.y, mm.m, 1)))) + '</td><td class="num">' + M.fmtMoney(hs.monthly) +
+      return "<tr><td>" + esc(cap(fmtMonth.format(new Date(mm.y, mm.m, 1)))) + '</td><td class="num">' + esc(fixedPaymentSummary(client)) +
         '</td><td class="num">' + M.fmtHM(hs.total) + '</td><td class="num">' + (hs.perHourWith != null ? M.fmtMoney(hs.perHourWith) + "/h" : "—") +
         "</td><td>" + scopeSummary(client, hs) + '</td><td class="num">' + hs.extras + " · " + M.fmtMoney(hs.extrasValue) + "</td></tr>";
     }).join("");
     var hist = '<div class="card"><h2>Histórico mês a mês</h2><div class="rt-table-wrap"><table class="table"><thead><tr>' +
-      '<th>Mês</th><th class="num">Valor mensal</th><th class="num">Tempo</th><th class="num">Hora real</th><th>Escopo entregue</th><th class="num">Extras</th></tr></thead><tbody>' +
+      '<th>Mês</th><th class="num">Contrato mensal</th><th class="num">Tempo</th><th class="num">Hora real</th><th>Escopo entregue</th><th class="num">Extras</th></tr></thead><tbody>' +
       histRows + "</tbody></table></div></div>";
     return head + stats + editCard +
       '<div class="grid two"><div class="card"><h2>Tempo por tipo</h2><div class="bars">' + typeRows + "</div></div>" +
@@ -1973,7 +2051,7 @@
        Previsto (a receber): entra no período da data de entrega; vencido e
        ainda não recebido entra no período que contém hoje; sem data de
        entrega, no período do tempo editado. */
-    var faturado = 0, previsto = 0;
+    var faturado = 0, previsto = 0, permutaRecebida = 0, permutaPrevista = 0;
     var todayStart = M.startOfDay(Date.now());
     var containsToday = (from == null || from <= todayStart) && (to == null || to > todayStart);
     function dateKeyInPeriod(k) {
@@ -2006,8 +2084,12 @@
     while ((cur.y < last.y || (cur.y === last.y && cur.m <= last.m)) && guard < 600) {
       guard += 1;
       fClients.forEach(function (c) {
-        var v = fixedRevenueMonth(c, cur.y, cur.m, d.segments, fEvents);
-        if (fixedMonthReceived(c, cur.y, cur.m)) faturado += v; else previsto += v;
+        var parts = fixedRevenueMonthParts(c, cur.y, cur.m, d.segments, fEvents);
+        if (fixedMonthReceived(c, cur.y, cur.m)) {
+          faturado += parts.cash; permutaRecebida += parts.barter;
+        } else {
+          previsto += parts.cash; permutaPrevista += parts.barter;
+        }
       });
       cur = shiftMonth(cur, 1);
     }
@@ -2027,6 +2109,7 @@
     var rate = computedRate();
     var totalSecs = secs + idleSecs;
     return { secs: secs, faturado: faturado, previsto: previsto,
+      permutaRecebida: permutaRecebida, permutaPrevista: permutaPrevista,
       previsao: faturado + previsto, units: units,
       tempoMedio: units > 0 ? secs / units : null,
       horaMedia: secs > 0 ? faturado / (secs / 3600) : null,
@@ -2082,18 +2165,21 @@
   function annualRanking(year) {
     var d = data();
     var byClient = {}, byService = {};
-    function add(map, name, value) {
-      if (!map[name]) map[name] = { name: name, value: 0, count: 0 };
-      map[name].value += value; map[name].count += 1;
+    function add(map, name, value, barter) {
+      if (!map[name]) map[name] = { name: name, value: 0, barter: 0, count: 0 };
+      map[name].value += value || 0; map[name].barter += barter || 0; map[name].count += 1;
     }
     fixedClients().forEach(function (c) {
-      var total = 0, months = 0;
+      var cash = 0, barter = 0, months = 0;
       for (var m = 0; m < 12; m++) {
         if (!fixedMonthReceived(c, year, m)) continue;
-        var v = fixedRevenueMonth(c, year, m, d.segments, fixedEvents());
-        if (v > 0) { total += v; months += 1; }
+        var parts = fixedRevenueMonthParts(c, year, m, d.segments, fixedEvents());
+        if (parts.cash + parts.barter > 0) { cash += parts.cash; barter += parts.barter; months += 1; }
       }
-      if (total > 0) { byClient[c.name] = { name: c.name, value: total, count: months, fixed: true }; }
+      if (cash + barter > 0) {
+        byClient[c.name] = { name: c.name, value: cash, barter: barter, count: months, fixed: true,
+          paymentType: fixedPaymentType(c) };
+      }
     });
     var activeYear = {};
     d.segments.forEach(function (sg) {
@@ -2114,21 +2200,28 @@
     });
     function sorted(map) {
       return Object.keys(map).map(function (k) { return map[k]; })
-        .sort(function (a, b) { return b.value - a.value; });
+        .sort(function (a, b) { return (b.value + (b.barter || 0)) - (a.value + (a.barter || 0)); });
     }
     return { byClient: sorted(byClient), byService: sorted(byService) };
   }
-  function rankingCard(title, rows, countLabel) {
-    var total = rows.reduce(function (a, r) { return a + r.value; }, 0);
+  function rankingCard(title, rows, countLabel, splitBarter) {
+    var total = rows.reduce(function (a, r) { return a + r.value + (r.barter || 0); }, 0);
     var body = rows.map(function (r) {
-      var pct = total > 0 ? Math.round(r.value / total * 100) : 0;
-      return '<tr><td class="name">' + esc(r.name) + (r.fixed ? ' <span class="pill is-live">Fixo</span>' : '') +
-        '</td><td class="num muted">' + r.count + '</td><td class="num">' + M.fmtMoney(r.value) +
-        '</td><td class="num muted">' + pct + '%</td></tr>';
+      var rowTotal = r.value + (r.barter || 0);
+      var pct = total > 0 ? Math.round(rowTotal / total * 100) : 0;
+      var paymentPill = r.paymentType && r.paymentType !== "dinheiro"
+        ? ' <span class="pill">' + esc(PAYMENT_TYPES[r.paymentType]) + '</span>' : '';
+      return '<tr><td class="name">' + esc(r.name) + (r.fixed ? ' <span class="pill is-live">Fixo</span>' : '') + paymentPill +
+        '</td><td class="num muted">' + r.count + '</td><td class="num">' + M.fmtMoney(r.value) + '</td>' +
+        (splitBarter ? '<td class="num">' + M.fmtMoney(r.barter || 0) + '</td><td class="num">' + M.fmtMoney(rowTotal) + '</td>' : '') +
+        '<td class="num muted">' + pct + '%</td></tr>';
     }).join("");
+    var cols = splitBarter ? 6 : 4;
     return '<div class="card"><h2>' + esc(title) + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Nome</th><th class="num">' +
-      esc(countLabel) + '</th><th class="num">Recebido</th><th class="num">%</th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="4" class="muted table-empty">Nada recebido neste ano ainda.</td></tr>') +
+      esc(countLabel) + '</th><th class="num">Dinheiro recebido</th>' +
+      (splitBarter ? '<th class="num">Permuta recebida</th><th class="num">Total equivalente</th>' : '') +
+      '<th class="num">%</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="' + cols + '" class="muted table-empty">Nada recebido neste ano ainda.</td></tr>') +
       '</tbody></table></div></div>';
   }
   function viewSummary() {
@@ -2144,10 +2237,16 @@
         (sub ? '<div class="rt-stat-sub">' + esc(sub) + "</div>" : "") + "</div>";
     }
     var stats = '<div class="rt-stats rt-stats-4">' +
-      stat("Previsão de faturamento", M.fmtMoney(c.previsao), "faturado + previsto " + r.label) +
-      stat("Faturado", M.fmtMoney(c.faturado), "só o que já foi recebido") +
+      stat("Previsão de faturamento", M.fmtMoney(c.previsao), "só dinheiro: faturado + previsto " + r.label) +
+      stat("Faturado", M.fmtMoney(c.faturado), "só dinheiro já recebido") +
       stat("Tempo editado", M.fmtHM(c.secs), r.label) +
       stat("Valor da hora média", c.horaMedia != null ? M.fmtMoney(c.horaMedia) + "/h" : "—", "faturado ÷ tempo editado") +
+      "</div>";
+    var barterStats = '<div class="rt-stats rt-stats-4">' +
+      stat("Permuta recebida", M.fmtMoney(c.permutaRecebida), "valor equivalente, fora do caixa") +
+      stat("Permuta prevista", M.fmtMoney(c.permutaPrevista), "benefício ainda não recebido") +
+      stat("Previsão de caixa", M.fmtMoney(c.previsao), "faturado + previsto em dinheiro") +
+      stat("Total equivalente recebido", M.fmtMoney(c.faturado + c.permutaRecebida), "dinheiro + permuta, sem misturar caixa") +
       "</div>";
     var idleStats = '<div class="rt-stats rt-stats-4">' +
       stat("Tempo fora do programa", M.fmtHM(c.idleSecs), "parado fora do Premiere " + r.label) +
@@ -2162,19 +2261,19 @@
       return '<tr><td class="name">' + label + '</td><td class="num">' + M.fmtHM(mc.secs) +
         '</td><td class="num">' + M.fmtHM(mc.idleSecs) +
         '</td><td class="num">' + (mc.perdido != null ? M.fmtMoney(mc.perdido) : "—") +
-        '</td><td class="num">' + M.fmtMoney(mc.faturado) + '</td><td class="num">' + M.fmtMoney(mc.previsto) +
+        '</td><td class="num">' + M.fmtMoney(mc.faturado) + '</td><td class="num">' + M.fmtMoney(mc.permutaRecebida) + '</td><td class="num">' + M.fmtMoney(mc.previsto) +
         '</td><td class="num">' + M.fmtMoney(cost) + '</td><td class="num">' + M.fmtMoney(mc.faturado - cost) +
         '</td><td class="num">' + (mc.horaMedia != null ? M.fmtMoney(mc.horaMedia) + "/h" : "—") + "</td></tr>";
     }).join("");
     return '<div class="head"><h1>Resumo anual</h1><span class="spacer"></span>' + filter + "</div>" +
-      stats + idleStats +
+      stats + barterStats + idleStats +
       '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
-      '<p class="muted small">Faturado é só o recebido, no mês do recebimento: projeto pago entra pela data "pago em" e mensalidade/extras de cliente fixo pelo mês vencido. Projeto pago antigo sem data entra pelo mês do tempo editado, até você preencher o "pago em". A receber entra como previsto pela data de entrega (vencido e não recebido conta no período atual). Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
-      '<div class="grid two">' + rankingCard("Ranking por cliente " + year, annualRanking(year).byClient, "Projetos/meses") +
+      '<p class="muted small">Faturado é só dinheiro recebido, no mês do recebimento: projeto pago entra pela data "pago em" e a parte em dinheiro da mensalidade/extras de cliente fixo pelo mês vencido. Permuta recebida aparece separada pelo valor equivalente e nunca entra na previsão de caixa. Projeto pago antigo sem data entra pelo mês do tempo editado, até você preencher o "pago em". A receber em dinheiro entra como previsto pela data de entrega (vencido e não recebido conta no período atual). Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
+      '<div class="grid two">' + rankingCard("Ranking por cliente " + year, annualRanking(year).byClient, "Projetos/meses", true) +
       rankingCard("Ranking por serviço " + year, annualRanking(year).byService, "Projetos") + '</div>' +
-      '<p class="muted small">Ranking só com dinheiro recebido no ano: cliente fixo pela mensalidade e extras dos meses vencidos (projeto vinculado a ele não soma de novo), freela pelo projeto pago na data "pago em". A mensalidade não é rateada entre serviços.</p>' +
-      '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Fora do programa</th><th class="num">Perdido</th><th class="num">Faturado</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
-      '<p class="muted small">Resultado é faturado menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Previsto não entra no resultado até ser recebido.</p></div>';
+      '<p class="muted small">Ranking separa dinheiro recebido de permuta recebida pelo valor equivalente: cliente fixo pela mensalidade e extras dos meses vencidos, sem somar de novo o projeto vinculado; freela pelo projeto pago na data "pago em". A mensalidade e a permuta não são rateadas entre serviços.</p>' +
+      '<div class="card"><h2>Mês a mês ' + year + '</h2><div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Tempo</th><th class="num">Fora do programa</th><th class="num">Perdido</th><th class="num">Faturado</th><th class="num">Permuta recebida</th><th class="num">Previsto</th><th class="num">Custo mensal</th><th class="num">Resultado</th><th class="num">Hora média</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<p class="muted small">Resultado é faturado em dinheiro menos o custo mensal completo de Custos (operação, pró-labore e depreciação). Permuta e previsto não entram no resultado de caixa.</p></div>';
   }
 
 
@@ -2285,7 +2384,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.11. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.12. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

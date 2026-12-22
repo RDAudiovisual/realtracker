@@ -205,11 +205,34 @@
   function rtConfirm(message, okLabel) { return rtDialog(message, {okLabel:okLabel || "Confirmar"}); }
   function rtPrompt(message, value) { return rtDialog(message, {prompt:true, value:value, okLabel:"Salvar"}); }
 
-  /* Modal de projeto (0.3.2.8, desenho do Ruan): o mesmo modal cria e edita.
-     Nome do projeto, Nome do cliente, Serviço, Data de início, Data de
-     entrega, Tipo de cliente (Fixo/Freela) e Quanto você cobrou.
-     Fixo vincula a um cliente fixo existente (clientKey); Freela cadastra
-     (ou reutiliza) o cliente avulso e já vincula (freelaKey + nome). */
+  function rtToast(message) {
+    var old = document.getElementById("rt-toast");
+    if (old) old.remove();
+    var toast = document.createElement("div");
+    toast.id = "rt-toast";
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    toast.style.cssText = "position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:100003;max-width:min(560px,calc(100vw - 32px));padding:13px 18px;border:1px solid #3f3f46;border-radius:999px;background:#18181b;color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.45);font:inherit;font-size:14px;text-align:center";
+    document.body.appendChild(toast);
+    setTimeout(function(){ if (toast.parentNode) toast.remove(); }, 4200);
+  }
+  function rtFlash(message) {
+    rtToast(message);
+    try { sessionStorage.setItem("rt.flash", message); } catch (e) {}
+  }
+  try {
+    var flash = sessionStorage.getItem("rt.flash");
+    if (flash) {
+      sessionStorage.removeItem("rt.flash");
+      setTimeout(function(){ rtToast(flash); }, 80);
+    }
+  } catch (e) {}
+
+  /* Modal de projeto (0.3.2.8; 0.3.2.12): cria e edita. Fixo escolhe um
+     cliente existente OU cadastra um novo no próprio modal, sem perder o
+     projeto em criação. Freela cadastra/reutiliza pelo nome. Salvar tem
+     trava de envio + clientRequestId idempotente: clique repetido não
+     duplica projeto. */
   function projectModal(opts) {
     opts = opts || {};
     var existing = opts.existing || null;
@@ -217,8 +240,14 @@
     var existingModal = document.getElementById("rt-project-modal");
     if (existingModal) existingModal.remove();
     var previousValue = project.value;
+    var saving = false;
+    var requestId = "modal:" + M.uuid();
     function tr(t) { return window.RTI18N ? RTI18N.translateText(t) : t; }
     function todayKey() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+    function parseMoney(v) {
+      var n = Number(String(v || "").replace(/\./g, "").replace(",", "."));
+      return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+    }
 
     var overlay = document.createElement("div");
     overlay.id = "rt-project-modal";
@@ -229,7 +258,7 @@
     title.textContent = tr(existing ? "Editar projeto" : "Novo projeto");
     title.style.cssText = "margin:0 0 8px;font-size:20px;font-weight:600;text-align:center";
     var description = document.createElement("p");
-    description.textContent = tr("O mesmo modal cadastra o freela e já vincula ao projeto");
+    description.textContent = tr("Freela e cliente fixo novo podem ser cadastrados aqui mesmo");
     description.style.cssText = "margin:0 0 22px;color:#a1a1aa;font-size:13px;text-align:center";
     var form = document.createElement("form");
     var grid = document.createElement("div");
@@ -240,7 +269,7 @@
       wrap.style.cssText = "display:flex;flex-direction:column;gap:7px;min-width:0" + (span ? ";grid-column:span " + span : "");
       var lab = document.createElement("span");
       lab.textContent = tr(labelText);
-      lab.style.cssText = "font-size:12px;color:#a1a1aa;font-weight:500;white-space:nowrap";
+      lab.style.cssText = "font-size:12px;color:#a1a1aa;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
       control.style.cssText = inputCss;
       wrap.appendChild(lab); wrap.appendChild(control);
       return wrap;
@@ -251,6 +280,17 @@
       if (placeholder) i.placeholder = tr(placeholder);
       return i;
     }
+    function selectInput(id, pairs, value) {
+      var sel = document.createElement("select"); sel.id = id;
+      pairs.forEach(function(pair){
+        var o = document.createElement("option");
+        o.value = pair[0]; o.textContent = tr(pair[1]);
+        sel.appendChild(o);
+      });
+      if (value != null) sel.value = value;
+      return sel;
+    }
+
     var nameInput = textInput("rt-pm-name", existing ? existing.name : "", "Nome do projeto");
     nameInput.required = true;
     var freelaInput = textInput("rt-pm-client", existing && !existing.clientKey ? (existing.clientName || "") : "", "Nome do cliente");
@@ -265,6 +305,12 @@
       if (existing && existing.clientKey === c.id) o.selected = true;
       fixedSelect.appendChild(o);
     });
+    var newFixedOption = document.createElement("option");
+    newFixedOption.value = "__new_fixed";
+    newFixedOption.textContent = tr("+ Novo cliente fixo…");
+    fixedSelect.appendChild(newFixedOption);
+    if (!existing || !existing.clientKey) fixedSelect.value = fixedSelect.options.length > 1 ? fixedSelect.options[0].value : "__new_fixed";
+
     var clientWrap = document.createElement("div");
     clientWrap.style.cssText = "display:flex;flex-direction:column;gap:7px;min-width:0";
     var clientLab = document.createElement("span");
@@ -293,24 +339,17 @@
     var dueInput = document.createElement("input");
     dueInput.type = "date"; dueInput.id = "rt-pm-due";
     dueInput.value = existing && existing.dueDate ? existing.dueDate : "";
-    var typeSelect = document.createElement("select"); typeSelect.id = "rt-pm-type";
-    [["freela", "Freela"], ["fixo", "Fixo"]].forEach(function(pair){
-      var o = document.createElement("option"); o.value = pair[0]; o.textContent = tr(pair[1]);
-      typeSelect.appendChild(o);
-    });
-    typeSelect.value = existing && existing.clientKey ? "fixo" : "freela";
+    var typeSelect = selectInput("rt-pm-type", [["freela", "Freela"], ["fixo", "Fixo"]],
+      existing && existing.clientKey ? "fixo" : "freela");
     var chargedInput = textInput("rt-pm-charged", "", "Ex.: 1500");
     chargedInput.inputMode = "decimal";
     if (existing) {
       var curCharged = L.meta("project", existing.key, "charged");
       if (curCharged != null && curCharged !== "") chargedInput.value = String(curCharged).replace(".", ",");
     }
-    var activitySelect = document.createElement("select"); activitySelect.id = "rt-pm-activity";
-    Object.keys(ACTIVITY_LABEL).forEach(function(k){
-      var o = document.createElement("option"); o.value = k; o.textContent = tr(ACTIVITY_LABEL[k]);
-      if (existing && existing.activityType === k) o.selected = true;
-      activitySelect.appendChild(o);
-    });
+    var activitySelect = selectInput("rt-pm-activity",
+      Object.keys(ACTIVITY_LABEL).map(function(k){ return [k, ACTIVITY_LABEL[k]]; }),
+      existing && existing.activityType ? existing.activityType : "criacao");
     var activityField = field("Tipo de atividade no cliente fixo", activitySelect);
     var deliveredInput = document.createElement("input");
     deliveredInput.type = "date"; deliveredInput.id = "rt-pm-delivered";
@@ -318,16 +357,98 @@
     var paidInput = document.createElement("input");
     paidInput.type = "date"; paidInput.id = "rt-pm-paid";
     paidInput.value = existing ? (L.meta("project", existing.key, "paidAt") || "") : "";
+    var paidField = field("Pago em", paidInput);
+    var paidLabel = paidField.firstChild;
+
+    /* Cadastro mínimo do cliente fixo novo, dentro do modal. Nome é o único
+       obrigatório; valores/escopo/alterações nascem editáveis e podem ser
+       completados depois em Clientes Fixos sem travar a criação. */
+    var newPanel = document.createElement("div");
+    newPanel.id = "rt-pm-new-fixed";
+    newPanel.style.cssText = "display:none;margin-top:16px;padding:16px;border:1px solid #333;border-radius:12px;background:#101012";
+    var newTitle = document.createElement("div");
+    newTitle.textContent = tr("Novo cliente fixo");
+    newTitle.style.cssText = "margin:0 0 4px;font-size:15px;font-weight:600";
+    var newHint = document.createElement("p");
+    newHint.textContent = tr("Só o nome é obrigatório. Escopo, valores e alterações podem ser completados depois em Clientes Fixos.");
+    newHint.style.cssText = "margin:0 0 14px;color:#a1a1aa;font-size:12.5px";
+    var newGrid = document.createElement("div");
+    newGrid.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px";
+    var newName = textInput("rt-pm-new-name", "", "Nome do cliente fixo");
+    var newPaymentType = selectInput("rt-pm-new-payment-type",
+      [["dinheiro", "Dinheiro"], ["permuta", "Permuta"], ["misto", "Misto"]], "dinheiro");
+    var newMonthly = textInput("rt-pm-new-monthly", "", "Ex.: 1500"); newMonthly.inputMode = "decimal";
+    var newBarterValue = textInput("rt-pm-new-barter-value", "", "Ex.: 350"); newBarterValue.inputMode = "decimal";
+    var newBarterDescription = textInput("rt-pm-new-barter-description", "", "Ex.: aula de inglês de 1h");
+    var newBarterQty = textInput("rt-pm-new-barter-qty", "", "Ex.: 1"); newBarterQty.inputMode = "decimal";
+    var newBarterPeriod = selectInput("rt-pm-new-barter-period",
+      [["semana", "por semana"], ["mes", "por mês"]], "semana");
+    var newDue = textInput("rt-pm-new-due", "", "Ex.: 10"); newDue.inputMode = "numeric";
+    var newPerDelivery = textInput("rt-pm-new-per-delivery", "1", ""); newPerDelivery.inputMode = "numeric";
+    var newExtraPercent = textInput("rt-pm-new-extra-percent", "20", ""); newExtraPercent.inputMode = "decimal";
+    var scope1Name = textInput("rt-pm-new-scope1-name", "Vídeos", "Item do escopo");
+    var scope1Qty = textInput("rt-pm-new-scope1-qty", "", "Ex.: 4"); scope1Qty.inputMode = "numeric";
+    var scope2Name = textInput("rt-pm-new-scope2-name", "Artes", "Item do escopo");
+    var scope2Qty = textInput("rt-pm-new-scope2-qty", "", "Ex.: 4"); scope2Qty.inputMode = "numeric";
+    var newMonthlyField = field("Valor mensal em dinheiro (R$)", newMonthly);
+    var newBarterValueField = field("Permuta equivalente (R$/mês)", newBarterValue);
+    var newBarterDescriptionField = field("O que você recebe na permuta", newBarterDescription, 2);
+    var newBarterQtyField = field("Quantidade da permuta", newBarterQty);
+    var newBarterPeriodField = field("Periodicidade da permuta", newBarterPeriod);
+    newGrid.appendChild(field("Nome do cliente fixo", newName, 2));
+    newGrid.appendChild(field("Forma de pagamento", newPaymentType));
+    newGrid.appendChild(newMonthlyField);
+    newGrid.appendChild(newBarterValueField);
+    newGrid.appendChild(field("Dia de vencimento", newDue));
+    newGrid.appendChild(newBarterDescriptionField);
+    newGrid.appendChild(newBarterQtyField);
+    newGrid.appendChild(newBarterPeriodField);
+    newGrid.appendChild(field("Alterações incluídas por entrega", newPerDelivery));
+    newGrid.appendChild(field("Alteração extra (% do contrato)", newExtraPercent));
+    newGrid.appendChild(field("Item do escopo 1", scope1Name));
+    newGrid.appendChild(field("Quantidade/mês", scope1Qty));
+    newGrid.appendChild(field("Item do escopo 2", scope2Name));
+    newGrid.appendChild(field("Quantidade/mês", scope2Qty));
+    newPanel.appendChild(newTitle); newPanel.appendChild(newHint); newPanel.appendChild(newGrid);
+
     var hint = document.createElement("p");
-    hint.textContent = tr("Tipo Fixo vincula a um cliente fixo · Freela cadastra e vincula aqui mesmo");
     hint.style.cssText = "margin:18px 0 0;color:#a1a1aa;font-size:12.5px";
+    function selectedFixedClient() {
+      if (typeSelect.value !== "fixo" || fixedSelect.value === "__new_fixed") return null;
+      return L.fixedClients().find(function(c){ return c.id === fixedSelect.value; }) || null;
+    }
+    function effectivePaymentType() {
+      if (typeSelect.value !== "fixo") return "dinheiro";
+      if (fixedSelect.value === "__new_fixed") return newPaymentType.value;
+      var c = selectedFixedClient();
+      return c && c.paymentType ? c.paymentType : "dinheiro";
+    }
+    function syncNewPayment() {
+      var t = newPaymentType.value;
+      newMonthlyField.style.display = t === "permuta" ? "none" : "flex";
+      var showBarter = t !== "dinheiro";
+      [newBarterValueField, newBarterDescriptionField, newBarterQtyField, newBarterPeriodField]
+        .forEach(function(f){ f.style.display = showBarter ? "flex" : "none"; });
+    }
     function syncType() {
       var fixo = typeSelect.value === "fixo";
       freelaInput.style.display = fixo ? "none" : "block";
       fixedSelect.style.display = fixo ? "block" : "none";
       activityField.style.display = fixo ? "flex" : "none";
+      newPanel.style.display = fixo && fixedSelect.value === "__new_fixed" ? "block" : "none";
+      syncNewPayment();
+      var pt = effectivePaymentType();
+      paidLabel.textContent = tr(pt === "permuta" ? "Permuta recebida em" : pt === "misto" ? "Recebido em" : "Pago em");
+      hint.textContent = tr(fixo
+        ? (fixedSelect.value === "__new_fixed"
+          ? "O cliente fixo novo é cadastrado e vinculado ao salvar."
+          : "Tipo Fixo vincula ao cliente fixo escolhido.")
+        : "Freela cadastra e vincula aqui mesmo.");
     }
     typeSelect.addEventListener("change", syncType);
+    fixedSelect.addEventListener("change", syncType);
+    newPaymentType.addEventListener("change", syncType);
+
     grid.appendChild(field("Nome do projeto", nameInput));
     grid.appendChild(clientWrap);
     grid.appendChild(field("Serviço", serviceSelect));
@@ -341,7 +462,7 @@
     var row3 = document.createElement("div");
     row3.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px";
     row3.appendChild(field("Entregue em", deliveredInput));
-    row3.appendChild(field("Pago em", paidInput));
+    row3.appendChild(paidField);
     syncType();
 
     var buttons = document.createElement("div");
@@ -364,78 +485,149 @@
         refresh();
       }
     }
-    function onKeyDown(e) { if (e.key === "Escape") closeModal(); }
-    cancel.addEventListener("click", closeModal);
-    overlay.addEventListener("click", function(e){ if (e.target === overlay) closeModal(); });
+    function onKeyDown(e) { if (e.key === "Escape" && !saving) closeModal(); }
+    cancel.addEventListener("click", function(){ if (!saving) closeModal(); });
+    overlay.addEventListener("click", function(e){ if (e.target === overlay && !saving) closeModal(); });
+
+    function readNewFixedClient() {
+      var scope = [[scope1Name, scope1Qty], [scope2Name, scope2Qty]].map(function(pair){
+        var itemName = pair[0].value.trim();
+        var qty = Number(String(pair[1].value || "").replace(",", ".")) || 0;
+        if (!itemName && !qty) return null;
+        return { id: "item:" + itemName.toLowerCase().replace(/\s+/g, "-"), name: itemName, qty: Math.max(0, qty) };
+      }).filter(Boolean);
+      var due = newDue.value.trim() ? Number(newDue.value.trim()) : null;
+      if (due != null && !(due >= 1 && due <= 31)) return { error: tr("Dia de vencimento precisa ser de 1 a 31.") };
+      return { data: {
+        name: newName.value.trim(),
+        paymentType: newPaymentType.value,
+        monthlyValue: newPaymentType.value === "permuta" ? 0 : parseMoney(newMonthly.value),
+        barterValue: newPaymentType.value === "dinheiro" ? 0 : parseMoney(newBarterValue.value),
+        barterDescription: newPaymentType.value === "dinheiro" ? "" : newBarterDescription.value.trim(),
+        barterQty: newPaymentType.value === "dinheiro" ? 0 : Math.max(0, Number(String(newBarterQty.value || "").replace(",", ".")) || 0),
+        barterPeriod: newBarterPeriod.value,
+        dueDay: due,
+        alterationsPerDelivery: Math.max(0, Math.round(Number(newPerDelivery.value) || 0)),
+        extraPercent: Math.max(0, Number(String(newExtraPercent.value || "").replace(",", ".")) || 0),
+        scope: scope
+      } };
+    }
+
     form.addEventListener("submit", function(e){
       e.preventDefault();
+      if (saving) return;
       var name = nameInput.value.trim();
       if (!name) { nameInput.focus(); return; }
       var fixo = typeSelect.value === "fixo";
-      if (fixo && !fixedSelect.value) { rtAlert(tr("Cadastre um cliente fixo primeiro em Clientes Fixos, ou troque o tipo para Freela.")); return; }
-      var svc = services.find(function(sv){ return sv.id === serviceSelect.value; });
-      var fields = {
-        serviceId: serviceSelect.value || null,
-        serviceName: svc ? svc.name : (serviceSelect.value && existing ? existing.serviceName : null),
-        startDate: startInput.value || null,
-        dueDate: dueInput.value || null
-      };
-      if (fixo) {
-        var fc = L.fixedClients().find(function(c){ return c.id === fixedSelect.value; });
-        fields.clientKey = fixedSelect.value;
-        fields.activityType = activitySelect.value;
-        fields.freelaKey = null;
-        fields.clientName = fc ? fc.name : null;
-      } else {
-        var clientName = freelaInput.value.trim();
-        var freela = clientName ? L.ensureFreela(clientName) : null;
-        fields.clientKey = null;
-        fields.activityType = null;
-        fields.freelaKey = freela ? freela.id : null;
-        fields.clientName = clientName || null;
+      if (fixo && fixedSelect.value === "__new_fixed" && !newName.value.trim()) {
+        newName.focus();
+        rtAlert(tr("Informe o nome do cliente fixo."));
+        return;
       }
-      var charged = Number(String(chargedInput.value || "").replace(/\./g, "").replace(",", "."));
-      var p;
-      if (existing) {
-        var res = L.updateProject(existing.key, Object.assign({ name: name }, fields));
-        if (!res.ok) { rtAlert(res.error || tr("Não foi possível salvar o projeto.")); return; }
-        L.setMeta("project", existing.key, "charged", isFinite(charged) && charged > 0 ? charged : "");
-        /* Legado pago/entregue sem data: salvar o modal sem mexer nas datas
-           não desmarca nada. Só muda o sim/não quando a data muda. */
-        var prevDelivered = L.meta("project", existing.key, "deliveredAt") || "";
-        var prevPaidAt = L.meta("project", existing.key, "paidAt") || "";
-        if (deliveredInput.value !== prevDelivered) {
-          L.setMeta("project", existing.key, "deliveredAt", deliveredInput.value || "");
-          L.setMeta("project", existing.key, "status", deliveredInput.value ? "entregue" : "andamento");
-        }
-        if (paidInput.value !== prevPaidAt) {
-          L.setMeta("project", existing.key, "paidAt", paidInput.value || "");
-          L.setMeta("project", existing.key, "paid", paidInput.value ? "1" : "");
-        }
-        p = L.projects().find(function(x){ return x.key === existing.key; }) || existing;
-      } else {
-        p = L.createProject(name, charged, fields);
-        if (!p) return;
-        if (deliveredInput.value) { L.setMeta("project", p.key, "deliveredAt", deliveredInput.value); L.setMeta("project", p.key, "status", "entregue"); }
-        if (paidInput.value) { L.setMeta("project", p.key, "paidAt", paidInput.value); L.setMeta("project", p.key, "paid", "1"); }
-        if (destination() === "project") {
-          var option = document.createElement("option");
-          option.value = p.key; option.textContent = p.name;
-          var newOption = project.querySelector('option[value="__new"]');
-          if (newOption) project.insertBefore(option, newOption); else project.appendChild(option);
-          project.value = p.key;
-        }
+      if (fixo && !fixedSelect.value) {
+        rtAlert(tr("Escolha um cliente fixo ou cadastre um novo aqui mesmo."));
+        return;
       }
-      closeModal();
-      if (!existing && L.live().localTimer.active && !onCreated) {
-        rtAlert(tr('Projeto criado e salvo. Ele fica disponível para selecionar quando o timer atual encerrar.'));
+      saving = true;
+      save.disabled = true;
+      cancel.disabled = true;
+      save.textContent = tr("Salvando…");
+      save.style.opacity = ".65";
+      save.style.cursor = "wait";
+      try {
+        var svc = services.find(function(sv){ return sv.id === serviceSelect.value; });
+        var fields = {
+          serviceId: serviceSelect.value || null,
+          serviceName: svc ? svc.name : (serviceSelect.value && existing ? existing.serviceName : null),
+          startDate: startInput.value || null,
+          dueDate: dueInput.value || null
+        };
+        var reusedFixed = false;
+        if (fixo) {
+          var fc = null;
+          if (fixedSelect.value === "__new_fixed") {
+            var read = readNewFixedClient();
+            if (read.error) throw new Error(read.error);
+            var ensured = L.ensureFixedClient(read.data);
+            if (!ensured.ok) throw new Error(ensured.error || tr("Não foi possível cadastrar o cliente fixo."));
+            fc = ensured.client;
+            reusedFixed = Boolean(ensured.reused);
+          } else {
+            fc = selectedFixedClient();
+            if (!fc) throw new Error(tr("Cliente fixo não encontrado."));
+          }
+          fields.clientKey = fc.id;
+          fields.activityType = activitySelect.value;
+          fields.freelaKey = null;
+          fields.clientName = fc.name;
+        } else {
+          var clientName = freelaInput.value.trim();
+          var freela = clientName ? L.ensureFreela(clientName) : null;
+          fields.clientKey = null;
+          fields.activityType = null;
+          fields.freelaKey = freela ? freela.id : null;
+          fields.clientName = clientName || null;
+        }
+        var charged = parseMoney(chargedInput.value);
+        var p;
+        if (existing) {
+          var res = L.updateProject(existing.key, Object.assign({ name: name }, fields));
+          if (!res.ok) throw new Error(res.error || tr("Não foi possível salvar o projeto."));
+          L.setMeta("project", existing.key, "charged", charged > 0 ? charged : "");
+          var prevDelivered = L.meta("project", existing.key, "deliveredAt") || "";
+          var prevPaidAt = L.meta("project", existing.key, "paidAt") || "";
+          if (deliveredInput.value !== prevDelivered) {
+            L.setMeta("project", existing.key, "deliveredAt", deliveredInput.value || "");
+            L.setMeta("project", existing.key, "status", deliveredInput.value ? "entregue" : "andamento");
+          }
+          if (paidInput.value !== prevPaidAt) {
+            L.setMeta("project", existing.key, "paidAt", paidInput.value || "");
+            L.setMeta("project", existing.key, "paid", paidInput.value ? "1" : "");
+          }
+          p = L.projects().find(function(x){ return x.key === existing.key; }) || existing;
+        } else {
+          fields.clientRequestId = requestId;
+          p = L.createProject(name, charged, fields);
+          if (!p) throw new Error(tr("Não foi possível salvar o projeto."));
+          if (deliveredInput.value) { L.setMeta("project", p.key, "deliveredAt", deliveredInput.value); L.setMeta("project", p.key, "status", "entregue"); }
+          if (paidInput.value) { L.setMeta("project", p.key, "paidAt", paidInput.value); L.setMeta("project", p.key, "paid", "1"); }
+          if (destination() === "project") {
+            var existsOption = Array.prototype.some.call(project.options, function(o){ return o.value === p.key; });
+            if (!existsOption) {
+              var option = document.createElement("option");
+              option.value = p.key; option.textContent = p.name;
+              var newOption = project.querySelector('option[value="__new"]');
+              if (newOption && newOption.parentNode) newOption.parentNode.insertBefore(option, newOption); else project.appendChild(option);
+            }
+            project.value = p.key;
+          }
+        }
+        var timerActive = !existing && L.live().localTimer.active && !onCreated;
+        var message = existing
+          ? tr("Projeto salvo.")
+          : (reusedFixed
+            ? tr("Cliente fixo já existia e foi reutilizado. Projeto criado e salvo.")
+            : tr("Projeto criado e salvo."));
+        if (timerActive) message += " " + tr("Ele fica disponível para selecionar quando o timer atual encerrar.");
+        closeModal();
+        rtFlash(message);
+        if (typeof onCreated === "function") onCreated(p);
+        refresh();
+        setTimeout(function(){ location.reload(); }, 60);
+      } catch (err) {
+        if (window.console && console.error) console.error("Erro ao salvar projeto:", err);
+        saving = false;
+        save.disabled = false;
+        cancel.disabled = false;
+        save.textContent = tr("Salvar");
+        save.style.opacity = "";
+        save.style.cursor = "pointer";
+        rtAlert(err && err.message ? err.message : tr("Não foi possível salvar o projeto."));
       }
-      if (typeof onCreated === "function") onCreated(p);
-      refresh();
-      setTimeout(function(){ location.reload(); }, 50);
     });
     buttons.appendChild(cancel); buttons.appendChild(save);
-    form.appendChild(grid); form.appendChild(row2); form.appendChild(row3); form.appendChild(hint); form.appendChild(buttons);
+    form.appendChild(grid); form.appendChild(row2); form.appendChild(newPanel);
+    form.appendChild(row3); form.appendChild(hint); form.appendChild(buttons);
     panel.appendChild(title); panel.appendChild(description); panel.appendChild(form);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
@@ -780,8 +972,17 @@
   function readFixedForm(prefix, existing) {
     var name = fcVal(prefix + "-name");
     if (!name) return { error: "Informe o nome do cliente fixo." };
+    var paymentType = fcVal(prefix + "-payment-type") || "dinheiro";
+    if (["dinheiro", "permuta", "misto"].indexOf(paymentType) < 0) paymentType = "dinheiro";
     var monthly = fcNum(prefix + "-monthly");
-    if (!(monthly >= 0)) return { error: "Informe o valor mensal do contrato." };
+    if (paymentType === "permuta") monthly = 0;
+    if (!(monthly >= 0)) return { error: "Informe o valor mensal em dinheiro do contrato." };
+    var barterValue = fcNum(prefix + "-barter-value");
+    if (paymentType === "dinheiro") barterValue = 0;
+    if (!(barterValue >= 0)) return { error: "Informe o valor equivalente da permuta." };
+    var barterQty = fcNum(prefix + "-barter-qty");
+    if (paymentType === "dinheiro") barterQty = 0;
+    if (!(barterQty >= 0)) return { error: "Informe a quantidade da permuta." };
     var due = fcVal(prefix + "-due");
     if (due && (!(Number(due) >= 1 && Number(due) <= 31))) return { error: "Dia de vencimento precisa ser de 1 a 31." };
     var perDelivery = fcNum(prefix + "-per-delivery");
@@ -806,7 +1007,12 @@
     var client = Object.assign({}, existing || {}, {
       id: existing ? existing.id : "fc:" + M.uuid(),
       name: name,
+      paymentType: paymentType,
       monthlyValue: Math.round(monthly * 100) / 100,
+      barterValue: Math.round(barterValue * 100) / 100,
+      barterDescription: paymentType === "dinheiro" ? "" : fcVal(prefix + "-barter-description"),
+      barterQty: barterQty,
+      barterPeriod: fcVal(prefix + "-barter-period") === "semana" ? "semana" : "mes",
       dueDay: due ? Number(due) : null,
       status: status,
       planOrigin: fcVal(prefix + "-plan") || "",
@@ -861,6 +1067,11 @@
       var read = readFixedForm(prefix, existing);
       if (read.error) { rtAlert(read.error); return; }
       var list = L.fixedClients().slice();
+      var duplicate = list.find(function(c){
+        return (!existing || c.id !== existing.id) &&
+          String(c.name || "").trim().toLowerCase() === read.client.name.trim().toLowerCase();
+      });
+      if (duplicate) { rtAlert("Esse cliente fixo já está cadastrado."); return; }
       if (existing) {
         list = list.map(function(c){ return c.id === existing.id ? read.client : c; });
       } else {
@@ -1597,8 +1808,23 @@
     if (btn) btn.textContent = "Excluir selecionados (" + n + ")";
   });
 
+  function syncFixedPaymentFields(prefix) {
+    var sel = document.getElementById(prefix + "-payment-type");
+    if (!sel) return;
+    var t = sel.value || "dinheiro";
+    document.querySelectorAll('[data-fc-cash-field="' + prefix + '"]').forEach(function(f){
+      f.style.display = t === "permuta" ? "none" : "";
+    });
+    document.querySelectorAll('[data-fc-barter-field="' + prefix + '"]').forEach(function(f){
+      f.style.display = t === "dinheiro" ? "none" : "";
+    });
+  }
   document.addEventListener("change", function(e){
     var el = e.target;
+    if (el.getAttribute && el.getAttribute("data-fc-payment-type")) {
+      syncFixedPaymentFields(el.getAttribute("data-fc-payment-type"));
+      return;
+    }
     if (el.getAttribute && el.getAttribute("data-fc-month") && el.value) {
       location.hash = "#/cliente-fixo/" + encodeURIComponent(el.getAttribute("data-fc-month")) + "?month=" + el.value;
       return;
@@ -1642,6 +1868,11 @@
     L.setMeta("project", sel.getAttribute("data-pipeline"), "pipeline", sel.value);
   });
 
+  new MutationObserver(function(){
+    document.querySelectorAll("[data-fc-payment-type]").forEach(function(sel){
+      syncFixedPaymentFields(sel.getAttribute("data-fc-payment-type"));
+    });
+  }).observe(document.getElementById("view"), { childList: true, subtree: true });
   refresh();
   onboarding();
   maybeOpenDayPlan();

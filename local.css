@@ -210,3 +210,10 @@ select.rt-dd-native{display:none!important}
 .side-spacer{flex:1;min-height:18px}
 .rt-freela-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:4px 0 6px}
 .rt-freela-form .rt-field{flex:1;min-width:220px}
+
+/* 0.3.2.12 — Pagamento e Entrega separados em Projetos */
+.rt-projects-table{min-width:1240px}
+.rt-projects-table .rt-status-cell{white-space:nowrap}
+.rt-projects-table .rt-status-btn{display:inline-flex;align-items:center;justify-content:center;min-width:142px;max-width:190px;height:34px;padding:0 14px;white-space:nowrap}
+.rt-projects-table .rt-actions-cell{white-space:nowrap}
+.rt-projects-table .rt-actions-cell .btn{white-space:nowrap}
