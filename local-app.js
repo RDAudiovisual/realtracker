@@ -765,6 +765,17 @@
       var pct = Math.min(100, Math.round(secs/3600/daily*100));
       todayEl.textContent = (window.RTI18N ? RTI18N.t("todayActual",{time:M.fmtHM(secs),daily:daily,pct:pct}) : M.fmtHM(secs)) + (idleSecs>60 ? (window.RTI18N ? RTI18N.t("todayIdle",{time:M.fmtHM(idleSecs)}) : " · " + M.fmtHM(idleSecs) + " parado") : "");
     }
+    var stageClockEl = document.getElementById("rt-stage-clock");
+    if (stageClockEl) {
+      var elapsedMs = Number(timer.stageElapsedMs) || 0;
+      stageClockEl.textContent = M.fmtClock(Math.floor(elapsedMs / 1000));
+      var stageTotalEl = document.getElementById("rt-stage-total");
+      if (stageTotalEl) {
+        var baseTotal = Number(stageTotalEl.getAttribute("data-total-seconds")) || 0;
+        var baseElapsed = Number(stageTotalEl.getAttribute("data-elapsed-ms")) || 0;
+        stageTotalEl.textContent = M.fmtHM(baseTotal + Math.max(0, elapsedMs - baseElapsed) / 1000);
+      }
+    }
     if (timer.active) {
       var meetingLong = timer.activityType === "reuniao" && !timer.paused &&
         timer.createdAt && Date.now() - timer.createdAt > 2 * 3600000;

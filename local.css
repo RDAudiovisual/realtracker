@@ -231,3 +231,25 @@ body.rt-side-collapsed .side-brand,body.rt-side-collapsed .side-label,body.rt-si
 body.rt-side-collapsed .side-logo{justify-content:center;padding-left:0;padding-right:0}
 body.rt-side-collapsed .side-nav a,body.rt-side-collapsed .side-toggle{justify-content:center;padding-left:0;padding-right:0}
 body.rt-side-collapsed .side-toggle svg{transform:rotate(180deg)}
+
+/* 0.3.2.15 — cronômetro por etapa na Visão geral + detalhe em Projetos */
+.rt-stage-card{margin-bottom:18px}
+.rt-stage-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.rt-stage-title{display:flex;flex-direction:column;gap:3px;min-width:0}
+.rt-stage-title strong{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-stage-kicker{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--subtle)}
+.rt-stage-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0 6px}
+.rt-stage-cell{display:flex;flex-direction:column;gap:5px;min-width:0}
+.rt-stage-cell-right{text-align:right;align-items:flex-end}
+.rt-stage-value{font-size:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-stage-clock{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.rt-stage-total{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1;color:#FB3640}
+.rt-stage-breakdown{margin-top:12px;border-top:1px solid var(--border-soft);padding-top:12px;display:flex;flex-direction:column;gap:7px}
+.rt-stage-row{display:grid;grid-template-columns:minmax(120px,220px) 1fr 76px;align-items:center;gap:14px;font-size:13px}
+.rt-stage-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-stage-bar{display:block;height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.rt-stage-bar i{display:block;height:100%;border-radius:99px}
+.rt-stage-time{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rt-tempo-cell{min-width:170px}
+.rt-project-stages{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-size:11.5px;color:var(--muted-foreground);white-space:nowrap}
+@media(max-width:760px){.rt-stage-grid{grid-template-columns:1fr}.rt-stage-cell-right{text-align:left;align-items:flex-start}.rt-stage-row{grid-template-columns:minmax(90px,1fr) 1fr 64px}}

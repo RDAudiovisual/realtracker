@@ -98,6 +98,27 @@ function saveTimer() {
   function timerExtra() {
     return timer && timer.clientKey ? { clientKey: timer.clientKey, activityType: timer.activityType || "criacao" } : null;
   }
+  /* Cronômetro da etapa (0.3.2.15): tempo contínuo na etapa atual.
+     stageBaseMs guarda o já acumulado nesta etapa (pausas/ciclo não contam);
+     stageSince marca desde quando está contando. Trocar de etapa zera. */
+  function stageAccumulate(until) {
+    if (!timer) return;
+    if (timer.stageSince && until > timer.stageSince) {
+      timer.stageBaseMs = (Number(timer.stageBaseMs) || 0) + (until - timer.stageSince);
+    }
+    timer.stageSince = null;
+  }
+  function stageElapsedMs(now) {
+    if (!timer || !timer.active) return 0;
+    if (timer.stageBaseMs == null && !timer.stageSince) {
+      // Timer legado (antes da 0.3.2.15): aproxima pelo trecho atual.
+      return !timer.paused && timer.phase === "work" && timer.currentStart
+        ? Math.max(0, now - timer.currentStart) : 0;
+    }
+    var base = Number(timer.stageBaseMs) || 0;
+    if (timer.stageSince && !timer.paused && timer.phase === "work") base += Math.max(0, now - timer.stageSince);
+    return base;
+  }
   function advance(shouldBeep) {
     if (!timer || !timer.active || timer.paused) return;
     // Reunião nunca pausa sozinha: sem ciclo trabalho/pausa, conta contínuo até encerrar/pausar à mão.
@@ -108,9 +129,9 @@ function saveTimer() {
       if (timer.phase === "work") {
         var sid = addSegment(timer.currentStart || timer.phaseStart, edge, timer.project, timer.stage, timerExtra());
         if (sid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(sid); }
-        timer.phase = "break"; timer.currentStart = null;
+        timer.phase = "break"; timer.currentStart = null; stageAccumulate(edge);
       } else {
-        timer.phase = "work"; timer.currentStart = edge;
+        timer.phase = "work"; timer.currentStart = edge; timer.stageSince = edge;
       }
       timer.phaseStart = edge;
       if (shouldBeep && now - edge < 10000) { tone(); sounded = true; }
@@ -173,7 +194,7 @@ function saveTimer() {
 
     if (timer && timer.active) return { ok:false, error:"Já existe um timer ativo." };
     var now = Date.now();
-    timer = { active:true, paused:false, phase:"work", phaseStart:now, currentStart:now, remainingMs:45*60000, project:project, stage:stage || "montagem", createdAt:now, clientKey:clientKey, activityType:clientKey ? activityType : null, segmentIds:[] };
+    timer = { active:true, paused:false, phase:"work", phaseStart:now, currentStart:now, remainingMs:45*60000, project:project, stage:stage || "montagem", createdAt:now, clientKey:clientKey, activityType:clientKey ? activityType : null, segmentIds:[], stageBaseMs:0, stageSince:now };
     saveTimer(); primeAudio(); return {ok:true};
   }
   function pause() {
@@ -183,10 +204,12 @@ function saveTimer() {
       advance(false);
       if (timer.phase === "work" && timer.currentStart && now > timer.currentStart) { var psid = addSegment(timer.currentStart, now, timer.project, timer.stage, timerExtra()); if (psid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(psid); } }
       timer.remainingMs = Math.max(0, duration() - (now - timer.phaseStart));
+      stageAccumulate(now);
       timer.paused = true; timer.pausedAt = now; timer.currentStart = null;
     } else {
       var elapsed = duration() - (timer.remainingMs == null ? duration() : timer.remainingMs);
       timer.phaseStart = now - elapsed; timer.paused = false; timer.currentStart = timer.phase === "work" ? now : null; delete timer.pausedAt;
+      if (timer.phase === "work") timer.stageSince = now;
     }
     saveTimer(); return live();
   }
@@ -226,6 +249,7 @@ function saveTimer() {
     timer.phase = "work"; timer.phaseStart = now; timer.currentStart = null;
     timer.remainingMs = metaNum("workMinutes", 45) * 60000;
     timer.createdAt = now; timer.pausedAt = now; timer.segmentIds = [];
+    timer.stageBaseMs = 0; timer.stageSince = null;
     saveTimer(); return { ok:true };
   }
   function changeStage(stage) {
@@ -235,8 +259,15 @@ function saveTimer() {
       advance(false);
       var now = Date.now();
       if (!timer.paused && timer.phase === "work" && timer.currentStart && now > timer.currentStart) { var csid = addSegment(timer.currentStart, now, timer.project, timer.stage, timerExtra()); if (csid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(csid); } }
+      var changed = isType && timer.clientKey
+        ? timer.activityType !== stage
+        : timer.stage !== stage;
       if (isType && timer.clientKey) { timer.activityType = stage; timer.stage = ACTIVITY_STAGE[stage]; timer.phase = "work"; timer.phaseStart = now; }
       else timer.stage = stage;
+      if (changed) {
+        timer.stageBaseMs = 0;
+        timer.stageSince = !timer.paused && timer.phase === "work" ? now : null;
+      }
       if (!timer.paused && timer.phase === "work") timer.currentStart = now;
       saveTimer();
     }
@@ -270,7 +301,7 @@ function saveTimer() {
       totals:{video:vtotal+runningMs/1000, project:ptotal+runningMs/1000, today:today}, videoStages:stages,
       money:money, goal:money && money.status, settings:M.settings(resolvedState,"me"), manualPause:Boolean(active && timer.paused),
       sync:{status:"off",pending:0,lastAt:0}, access:true, user:"local", at:now,
-      localTimer: {active:Boolean(active),paused:Boolean(active&&timer.paused),phase:phase,remainingMs:remain,project:project,stage:active?timer.stage:"montagem",clientKey:active?(timer.clientKey||null):null,activityType:active?(timer.activityType||null):null,createdAt:active?(timer.createdAt||null):null,currentStart:active?(timer.currentStart||null):null}
+      localTimer: {active:Boolean(active),paused:Boolean(active&&timer.paused),phase:phase,remainingMs:remain,project:project,stage:active?timer.stage:"montagem",clientKey:active?(timer.clientKey||null):null,activityType:active?(timer.activityType||null):null,createdAt:active?(timer.createdAt||null):null,currentStart:active?(timer.currentStart||null):null,stageElapsedMs:active?stageElapsedMs(now):0}
     };
   }
   function addRecords(incoming) {
@@ -640,6 +671,7 @@ function saveTimer() {
         if (asid) { timer.segmentIds = timer.segmentIds || []; timer.segmentIds.push(asid); }
       }
       timer.remainingMs = Math.max(0, duration() - (end - timer.phaseStart));
+      stageAccumulate(end);
       timer.paused = true;
       timer.pausedAt = end;
       timer.currentStart = null;

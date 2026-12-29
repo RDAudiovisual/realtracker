@@ -549,6 +549,73 @@
     );
   }
 
+
+  /* Tempo por etapa (0.3.2.15): soma os segmentos já guardados com stage,
+     incluindo etapas legadas fora da lista atual. Sem entidade nova. */
+  function stageLabel(id) {
+    if (M.STAGE_BY_ID[id]) return M.STAGE_BY_ID[id].label;
+    var t = String(id || "").replace(/[-_]+/g, " ").trim();
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : "Etapa";
+  }
+  function stageBreakdown(d, projectKey) {
+    var byStage = {}, total = 0;
+    d.segments.forEach(function (seg) {
+      if (!seg.project || seg.project.key !== projectKey) return;
+      var sec = Math.max(0, (seg.s1 - seg.s0) / 1000);
+      if (!(sec > 0)) return;
+      var id = seg.stage || "montagem";
+      byStage[id] = (byStage[id] || 0) + sec;
+      total += sec;
+    });
+    var order = M.STAGES.map(function (st) { return st.id; });
+    var ids = Object.keys(byStage).sort(function (a, b) {
+      var ia = order.indexOf(a), ib = order.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a < b ? -1 : 1;
+    });
+    return { total: total, rows: ids.map(function (id) {
+      return { id: id, label: stageLabel(id), seconds: byStage[id],
+        color: M.STAGE_BY_ID[id] ? M.STAGE_BY_ID[id].color : "#7C878D" };
+    }) };
+  }
+  function stageBreakdownHtml(bd, currentStageId) {
+    if (!bd.rows.length) return '<p class="muted small">Nenhum tempo registrado ainda neste projeto.</p>';
+    return bd.rows.map(function (r) {
+      var pct = bd.total > 0 ? Math.max(1, Math.round(r.seconds / bd.total * 100)) : 0;
+      return '<div class="rt-stage-row"><span class="rt-stage-name">' + esc(r.label) +
+        (r.id === currentStageId ? ' <span class="pill is-live">agora</span>' : "") + '</span>' +
+        '<span class="rt-stage-bar"><i style="width:' + pct + '%;background:' + r.color + '"></i></span>' +
+        '<span class="rt-stage-time">' + M.fmtHM(r.seconds) + "</span></div>";
+    }).join("");
+  }
+  /* Cartão do cronômetro na Visão geral: SÓ com projeto sendo calculado
+     (timer rodando ou pausado). O resto da Visão geral não muda. */
+  function stageTimerCard(d) {
+    var live = window.TTLocal ? window.TTLocal.live() : S.live;
+    var t = live && live.localTimer;
+    if (!t || !t.active || !t.project) return "";
+    var bd = stageBreakdown(d, t.project.key);
+    var stageName = t.clientKey && t.activityType
+      ? (ACTIVITY_LABEL[t.activityType] || stageLabel(t.stage))
+      : stageLabel(t.stage);
+    var status = t.paused ? "Pausado" : t.phase === "break" ? "Pausa do ciclo" : "Rodando";
+    var elapsedSec = Math.floor((Number(t.stageElapsedMs) || 0) / 1000);
+    return '<div class="card rt-stage-card" id="rt-stage-card">' +
+      '<div class="rt-stage-head"><div class="rt-stage-title"><span class="rt-stage-kicker">Projeto sendo calculado</span>' +
+      '<strong>' + esc(t.project.name) + '</strong></div>' +
+      '<span class="pill ' + (t.paused ? "" : "is-live") + '">' + status + "</span></div>" +
+      '<div class="rt-stage-grid">' +
+      '<div class="rt-stage-cell"><span class="rt-stage-kicker">Etapa atual</span><span class="rt-stage-value">' + esc(stageName) + "</span></div>" +
+      '<div class="rt-stage-cell"><span class="rt-stage-kicker">Cronômetro da etapa</span>' +
+      '<span class="rt-stage-clock" id="rt-stage-clock" data-elapsed-ms="' + (Number(t.stageElapsedMs) || 0) + '">' + M.fmtClock(elapsedSec) + "</span></div>" +
+      '<div class="rt-stage-cell rt-stage-cell-right"><span class="rt-stage-kicker">Total do projeto</span>' +
+      '<span class="rt-stage-total" id="rt-stage-total" data-total-seconds="' + bd.total + '" data-elapsed-ms="' + (Number(t.stageElapsedMs) || 0) + '">' + M.fmtHM(bd.total) + "</span></div>" +
+      "</div>" +
+      '<div class="rt-stage-breakdown"><span class="rt-stage-kicker">Tempo por etapa</span>' +
+      stageBreakdownHtml(bd, t.stage) + "</div></div>";
+  }
   function viewOverview() {
     var d = data();
     if (S.period === "custom" && !(S.range && S.range.from && S.range.to)) {
@@ -640,7 +707,7 @@
       "</tbody></table></div>";
 
     // A informação mais importante da tela vem logo depois dos cards; o resto é detalhe.
-    return head + kpis + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + cards + stages + projects;
+    return head + stageTimerCard(d) + kpis + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + cards + stages + projects;
   }
 
   // Dinheiro em uma imagem: o número grande (quanto a hora saiu) e uma régua de R$/h com o objetivo,
@@ -1257,7 +1324,13 @@
     var allSum = M.summarize(d.segments, {});
     var list = window.TTLocal ? window.TTLocal.projects() : [];
     var rows = list.map(function(p){
-      var total = allSum.byProject[p.key] ? allSum.byProject[p.key].total : 0;
+      var bd = stageBreakdown(d, p.key);
+      var total = bd.total;
+      var stageDetail = bd.rows.length
+        ? '<div class="rt-project-stages">' + bd.rows.map(function (r) {
+            return '<span>' + esc(r.label) + " " + M.fmtHM(r.seconds) + "</span>";
+          }).join("") + "</div>"
+        : "";
       var recs = S.records.filter(function(r){ return r.project && r.project.key === p.key; }).length;
       var charged = M.chargedOf(d.state, p.key);
       var perHour = charged != null && total > 0 ? charged / (total / 3600) : null;
@@ -1272,7 +1345,7 @@
         '<label class="rt-field"><span>Cliente fixo</span><select id="rt-edit-client" class="select">' + fcOpts + '</select></label>' +
         '<label class="rt-field"><span>Tipo de atividade</span><select id="rt-edit-activity" class="select">' + fcTypeOpts + '</select></label></td>' +
         '<td>' + pipelineSelect(d, p.key) + '</td>' +
-        '<td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs + '</td>' +
+        '<td class="num rt-tempo-cell">' + M.fmtHM(total) + stageDetail + '</td><td class="num muted">' + recs + '</td>' +
         '<td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td>' +
         '<td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") + '</td>' +
         '<td colspan="2" class="muted small">Pagamento e entrega ficam na linha do projeto.</td>' +
@@ -1288,7 +1361,7 @@
       var deliveredRec = d.state.meta['project|' + p.key + '|deliveredAt'];
       return '<tr class="is-link rt-project-row" data-rt-row-open="' + attr(p.key) + '">' + selCell("projects", p.key) + '<td class="name">' + esc(p.name) +
         (p.status === "completed" ? ' <span class="pill">Concluído</span>' : '') + clientPill + svcPill + datePill +
-        '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num">' + M.fmtHM(total) + '</td><td class="num muted">' + recs +
+        '</td><td>' + pipelineSelect(d, p.key) + '</td><td class="num rt-tempo-cell">' + M.fmtHM(total) + stageDetail + '</td><td class="num muted">' + recs +
         '</td><td><span class="money rt-charged"><span>R$</span><input class="input input-sm" inputmode="decimal" data-meta="project|' + attr(p.key) + '|charged" value="' + attr(moneyValue(charged)) + '" placeholder="0"></span></td><td class="num">' + (perHour != null ? M.fmtMoney(perHour) + "/h" : "—") +
         '</td><td class="rt-status-cell"><button type="button" class="btn btn-sm rt-status-btn" data-rt-action="toggle-paid" data-key="' + attr(p.key) + '">' + projectPaymentLabel(p, Boolean(paidRec && paidRec.value), paidAtRec && paidAtRec.value) + '</button></td>' +
         '<td class="rt-status-cell"><button type="button" class="btn btn-sm rt-status-btn" data-rt-action="toggle-delivered" data-key="' + attr(p.key) + '">' + (deliveredRec && deliveredRec.value ? 'Entregue em ' + fmtDateKey(deliveredRec.value) : 'Entregar') + '</button></td>' +
@@ -2379,7 +2452,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.14. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.15. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
