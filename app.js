@@ -1730,7 +1730,7 @@
     deliveryStatus: deliveryStatus, revenueMonth: fixedRevenueMonth,
     revenueMonthParts: fixedRevenueMonthParts, paymentType: fixedPaymentType,
     cashMonthly: fixedCashMonthly, barterMonthly: fixedBarterMonthly,
-    contractMonthly: fixedContractMonthly, labels: ACTIVITY_LABEL };
+    contractMonthly: fixedContractMonthly, labels: ACTIVITY_LABEL, form: null };
 
   function scopeRowHtml(item) {
     item = item || { name: "", qty: "" };
@@ -1776,8 +1776,9 @@
       scope.map(scopeRowHtml).join("") + "</div>" +
       '<p class="muted small">Ao registrar uma entrega, abre a janela de 24h para o cliente pedir alteração. Sem retorno em 24h, considera-se arquivo final.</p>' +
       '<button type="button" class="btn btn-primary" data-rt-action="' + saveAction + '" data-prefix="' + prefix + '" data-id="' + attr(client.id || "") + '">' + saveLabel + "</button>" +
-      (saveAction === "fixed-save" ? ' <button type="button" class="btn" data-rt-action="edit-cancel">Cancelar</button>' : "");
+      ' <button type="button" class="btn" data-rt-action="fixed-modal-cancel">Cancelar</button>';
   }
+  window.__rtFixed.form = fixedForm;
   function scopeSummary(client, st) {
     var parts = (client.scope || []).filter(function (it) { return Number(it.qty) > 0; }).map(function (it) {
       var done = st.deliveredByItem[it.id] || st.deliveredByItem[it.name] || 0;
@@ -1820,10 +1821,6 @@
     var list = fixedClients();
     var rows = list.map(function (c) {
       var st = fixedStats(c, now.getFullYear(), now.getMonth(), d.segments, fixedEvents());
-      if (isEditing("fixedClients", c.id)) {
-        return '<tr class="rt-editing-row">' + selCell("fixedClients", c.id) + '<td colspan="7">' +
-          fixedForm("rt-edit-fc", c, "fixed-save", "Salvar cliente") + "</td></tr>";
-      }
       return "<tr>" + selCell("fixedClients", c.id) +
         '<td class="name">' + esc(c.name) + ' <span class="pill">' + esc(FIXED_STATUS[c.status || "ativo"] || c.status) + "</span>" +
         (fixedPaymentType(c) !== "dinheiro" ? ' <span class="pill is-live">' + esc(PAYMENT_TYPES[fixedPaymentType(c)]) + "</span>" : "") +
@@ -1836,12 +1833,12 @@
         (st.perHourWithout != null ? '<div class="muted small">só contrato ' + M.fmtMoney(st.perHourWithout) + "/h</div>" : "") + "</td>" +
         '<td class="num">' + st.used + " usada(s) · " + st.includedGranted + " incluída(s)" +
         (st.extras ? '<div class="is-bad small">' + st.extras + " extra(s) · " + M.fmtMoney(st.extrasValue) + "</div>" : "") + "</td>" +
-        '<td class="num">' + editBtn("fixedClients", c.id) +
+        '<td class="num"><button type="button" class="btn btn-sm" data-rt-action="fixed-edit" data-id="' + attr(c.id) + '">Editar</button> ' +
         '<button type="button" class="btn btn-sm" data-rt-action="open-fixed" data-id="' + attr(c.id) + '">Abrir</button> ' +
         '<button type="button" class="btn btn-sm btn-danger" data-rt-action="fixed-delete" data-id="' + attr(c.id) + '" data-name="' + attr(c.name) + '">Excluir</button></td></tr>';
     }).join("");
-    return '<div class="head"><h1>Clientes fixos</h1></div>' +
-      '<div class="card"><h2>Novo cliente fixo</h2>' + fixedForm("rt-new-fc", null, "fixed-add", "Adicionar cliente fixo") + "</div>" +
+    return '<div class="head"><h1>Clientes fixos</h1><span class="spacer"></span>' +
+      '<button type="button" class="btn btn-primary" data-rt-action="fixed-new">+ Novo cliente fixo</button></div>' +
       '<div class="card"><h2>Clientes</h2>' + selToolbar("fixedClients") +
       '<div class="rt-table-wrap"><table class="table"><thead><tr>' + selHead("fixedClients") +
       '<th>Cliente</th><th class="num">Contrato mensal</th><th>Escopo entregue (mês)</th><th class="num">Tempo no mês</th><th class="num">Hora real</th><th class="num">Alterações</th><th class="num">Ações</th></tr></thead><tbody>' +
@@ -1882,15 +1879,13 @@
       statPill("Alterações extras", st.extras + " · " + M.fmtMoney(st.extrasValue),
         "Extra = " + numVal(st.extraPercent) + "% do contrato (" + M.fmtMoney(st.extraUnit) + " cada)") +
       "</div>";
-    var editCard = isEditing("fixedClientDetail", client.id)
-      ? '<div class="card"><h2>Editar cadastro</h2>' + fixedForm("rt-edit-fc", client, "fixed-save", "Salvar cliente") + "</div>"
-      : '<div class="card"><h2>Cadastro</h2><p class="muted">' +
+    var editCard = '<div class="card"><h2>Cadastro</h2><p class="muted">' +
         esc((client.scope || []).map(function (it) { return it.name + " " + (Number(it.qty) || 0) + "/mês"; }).join(" · ") || "Sem escopo") +
         " · " + esc(PAYMENT_TYPES[fixedPaymentType(client)]) + ": " + esc(fixedPaymentSummary(client)) +
         (fixedBarterText(client) ? " · " + esc(fixedBarterText(client)) : "") +
         " · " + (Number(client.alterationsPerDelivery) || 0) + " alteração(ões) incluída(s) por entrega · extra " +
         numVal(st.extraPercent) + "% do contrato" + (client.ruleText ? " · " + esc(client.ruleText) : "") +
-        '</p><button type="button" class="btn btn-sm" data-rt-action="edit-start" data-list="fixedClientDetail" data-id="' + attr(client.id) + '">Editar</button></div>';
+        '</p><button type="button" class="btn btn-sm" data-rt-action="fixed-edit" data-id="' + attr(client.id) + '">Editar</button></div>';
     var typeRows = ["criacao", "ajuste", "reuniao"].map(function (t) {
       var sec = st.byType[t] || 0;
       var pct = st.total > 0 ? Math.round(sec / st.total * 100) : 0;
@@ -2384,7 +2379,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
       '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.13. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.14. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
       '<div class="card"><h2>Seus dados</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

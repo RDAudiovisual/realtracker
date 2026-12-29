@@ -1066,7 +1066,60 @@
     var p = ym.split("-");
     return new Date(Number(p[0]), Number(p[1]), 0, 12, 0, 0).getTime(); // último dia do mês, meio-dia
   }
+
+  /* Modal de cliente fixo (0.3.2.14): a tela abre na lista; criar e editar
+     usam o mesmo formulário inteiro dentro do modal. Salvar tem trava +
+     clientRequestId idempotente, como o modal de projeto. */
+  var fixedModalSaving = false;
+  function closeFixedModal() {
+    var m = document.getElementById("rt-fixed-modal");
+    if (m) m.remove();
+    document.removeEventListener("keydown", fixedModalKey);
+  }
+  function fixedModalKey(e) { if (e.key === "Escape" && !fixedModalSaving) closeFixedModal(); }
+  function fixedClientModal(existing) {
+    closeFixedModal();
+    fixedModalSaving = false;
+    function tr(t){ return window.RTI18N ? RTI18N.translateText(t) : t; }
+    var overlay = document.createElement("div");
+    overlay.id = "rt-fixed-modal";
+    overlay.setAttribute("data-request-id", "fixed-modal:" + M.uuid());
+    overlay.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.72);backdrop-filter:blur(6px)";
+    var panel = document.createElement("div");
+    panel.style.cssText = "width:100%;max-width:980px;max-height:92vh;overflow:auto;padding:28px;border:1px solid #333;border-radius:16px;background:#18181b;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.5);font-family:inherit";
+    var head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px";
+    var title = document.createElement("h2");
+    title.textContent = tr(existing ? "Editar cliente fixo" : "Novo cliente fixo");
+    title.style.cssText = "margin:0;font-size:20px;font-weight:600";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button"; closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", tr("Cancelar"));
+    closeBtn.style.cssText = "width:38px;height:38px;flex:none;border:1px solid #3f3f46;border-radius:10px;background:transparent;color:#ddd;cursor:pointer;font:inherit";
+    closeBtn.addEventListener("click", function(){ if (!fixedModalSaving) closeFixedModal(); });
+    head.appendChild(title); head.appendChild(closeBtn);
+    var body = document.createElement("div");
+    body.innerHTML = window.__rtFixed && window.__rtFixed.form
+      ? window.__rtFixed.form("rt-modal-fc", existing, existing ? "fixed-save" : "fixed-add",
+          existing ? "Salvar cliente" : "Adicionar cliente fixo")
+      : "";
+    panel.appendChild(head); panel.appendChild(body);
+    overlay.appendChild(panel);
+    overlay.addEventListener("click", function(e){ if (e.target === overlay && !fixedModalSaving) closeFixedModal(); });
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", fixedModalKey);
+    syncFixedPaymentFields("rt-modal-fc");
+    var nameInput = document.getElementById("rt-modal-fc-name");
+    if (nameInput) nameInput.focus();
+  }
   function handleFixedAction(action, el) {
+    if (action === "fixed-new") { fixedClientModal(null); return; }
+    if (action === "fixed-edit") {
+      var fcEdit = L.fixedClients().find(function(c){ return c.id === el.getAttribute("data-id"); });
+      if (fcEdit) fixedClientModal(fcEdit);
+      return;
+    }
+    if (action === "fixed-modal-cancel") { if (!fixedModalSaving) closeFixedModal(); return; }
     if (action === "fixed-scope-add") {
       var box = document.getElementById(el.getAttribute("data-prefix") + "-scope");
       if (box) {
@@ -1091,26 +1144,62 @@
       return;
     }
     if (action === "fixed-add" || action === "fixed-save") {
+      if (fixedModalSaving || el.disabled) return;
       var prefix = el.getAttribute("data-prefix");
       var existing = action === "fixed-save"
         ? L.fixedClients().find(function(c){ return c.id === el.getAttribute("data-id"); }) : null;
-      var read = readFixedForm(prefix, existing);
-      if (read.error) { rtAlert(read.error); return; }
-      var list = L.fixedClients().slice();
-      var duplicate = list.find(function(c){
-        return (!existing || c.id !== existing.id) &&
-          String(c.name || "").trim().toLowerCase() === read.client.name.trim().toLowerCase();
-      });
-      if (duplicate) { rtAlert("Esse cliente fixo já está cadastrado."); return; }
-      if (existing) {
-        list = list.map(function(c){ return c.id === existing.id ? read.client : c; });
-      } else {
-        list.push(read.client);
+      var modal = document.getElementById("rt-fixed-modal");
+      var requestId = modal ? modal.getAttribute("data-request-id") : null;
+      function trF(t){ return window.RTI18N ? RTI18N.translateText(t) : t; }
+      var originalLabel = el.textContent;
+      fixedModalSaving = true;
+      el.disabled = true;
+      el.textContent = trF("Salvando…");
+      el.style.opacity = ".65"; el.style.cursor = "wait";
+      function unlock() {
+        fixedModalSaving = false;
+        el.disabled = false;
+        el.textContent = originalLabel;
+        el.style.opacity = ""; el.style.cursor = "";
       }
-      L.saveFixedClients(list);
-      if (window.__rtEdit) window.__rtEdit.set(null);
-      optionsSig = null;
-      setTimeout(function(){ location.reload(); }, 50);
+      try {
+        var list = L.fixedClients().slice();
+        if (!existing && requestId) {
+          var already = list.find(function(c){ return c.clientRequestId === requestId; });
+          if (already) {
+            fixedModalSaving = false;
+            closeFixedModal();
+            rtFlash(trF("Cliente fixo criado e salvo."));
+            optionsSig = null;
+            setTimeout(function(){ location.reload(); }, 50);
+            return;
+          }
+        }
+        var read = readFixedForm(prefix, existing);
+        if (read.error) { unlock(); rtAlert(read.error); return; }
+        var duplicate = list.find(function(c){
+          return (!existing || c.id !== existing.id) &&
+            String(c.name || "").trim().toLowerCase() === read.client.name.trim().toLowerCase();
+        });
+        if (duplicate) { unlock(); rtAlert("Esse cliente fixo já está cadastrado."); return; }
+        if (existing) {
+          list = list.map(function(c){ return c.id === existing.id ? read.client : c; });
+        } else {
+          if (requestId) read.client.clientRequestId = requestId;
+          list.push(read.client);
+        }
+        L.saveFixedClients(list);
+        if (window.__rtEdit) window.__rtEdit.set(null);
+        fixedModalSaving = false;
+        closeFixedModal();
+        rtFlash(trF(existing ? "Cliente fixo salvo." : "Cliente fixo criado e salvo."));
+        optionsSig = null;
+        setTimeout(function(){ location.reload(); }, 50);
+      } catch (err) {
+        if (window.console && console.error) console.error("Erro ao salvar cliente fixo:", err);
+        unlock();
+        rtAlert(err && err.message ? err.message : "Não foi possível salvar o cliente fixo.");
+      }
       return;
     }
     if (action === "fixed-delete") {
@@ -1398,7 +1487,8 @@
         L.setMeta("project", dk, "status", "entregue");
       }
       setTimeout(function(){ location.reload(); }, 50);
-    } else if (action === "fixed-add" || action === "fixed-save" || action === "fixed-delete" ||
+    } else if (action === "fixed-new" || action === "fixed-edit" || action === "fixed-modal-cancel" ||
+               action === "fixed-add" || action === "fixed-save" || action === "fixed-delete" ||
                action === "fixed-scope-add" || action === "fixed-scope-remove" ||
                action === "open-fixed" || action === "fixed-month" ||
                action === "fixed-scope-plus" || action === "fixed-scope-minus" ||
