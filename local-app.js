@@ -18,6 +18,36 @@
   // 0.3.2.2: seletores nativos estilizados, como no começo (simples e com busca/teclado).
   document.addEventListener("contextmenu", function(e){ e.preventDefault(); });
 
+  /* Barra lateral retrátil (0.3.2.13): recolhida mostra só ícones, com o
+     nome de cada item no tooltip. Estado persistido (meta + localStorage). */
+  (function initSidebar(){
+    var btn = document.getElementById("rt-side-toggle");
+    if (!btn) return;
+    function trSide(t){ return window.RTI18N ? RTI18N.translateText(t) : t; }
+    document.querySelectorAll(".side-nav a[data-nav]").forEach(function(a){
+      var label = a.querySelector(".side-text");
+      if (label) { a.title = trSide(label.textContent.trim()); a.setAttribute("aria-label", a.title); }
+    });
+    var collapsed = false;
+    try { collapsed = L.meta("user", "me", "sidebarCollapsed") === "1"; } catch(e) {}
+    if (!collapsed) { try { collapsed = localStorage.getItem("rt.sidebarCollapsed") === "1"; } catch(e) {} }
+    function apply(){
+      document.body.classList.toggle("rt-side-collapsed", collapsed);
+      btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      var label = trSide(collapsed ? "Expandir menu" : "Recolher menu");
+      btn.title = label; btn.setAttribute("aria-label", label);
+      var text = btn.querySelector(".side-text");
+      if (text) text.textContent = label;
+    }
+    apply();
+    btn.addEventListener("click", function(){
+      collapsed = !collapsed;
+      apply();
+      try { L.setMeta("user", "me", "sidebarCollapsed", collapsed ? "1" : "0"); } catch(e) {}
+      try { localStorage.setItem("rt.sidebarCollapsed", collapsed ? "1" : "0"); } catch(e) {}
+    });
+  })();
+
   var stageMode = null;
   function setStageOptions(isClient, keep) {
     var mode = isClient ? "client" : "project";

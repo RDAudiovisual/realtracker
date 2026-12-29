@@ -217,3 +217,17 @@ select.rt-dd-native{display:none!important}
 .rt-projects-table .rt-status-btn{display:inline-flex;align-items:center;justify-content:center;min-width:142px;max-width:190px;height:34px;padding:0 14px;white-space:nowrap}
 .rt-projects-table .rt-actions-cell{white-space:nowrap}
 .rt-projects-table .rt-actions-cell .btn{white-space:nowrap}
+
+/* 0.3.2.13 — barra lateral retrátil (desenho do Ruan): recolhida fica só
+   ícones, com tooltip; Equipamentos mora no Financeiro. */
+.side{transition:width .18s ease}
+.main{transition:margin-left .18s ease}
+.side-toggle{display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--muted-foreground);font:inherit;font-size:14px;cursor:pointer;text-align:left;white-space:nowrap}
+.side-toggle svg{width:17px;height:17px;flex:none;transition:transform .18s ease}
+.side-toggle:hover{color:var(--foreground);background:var(--fill)}
+body.rt-side-collapsed{--side-w:76px}
+body.rt-side-collapsed .side{padding-left:10px;padding-right:10px}
+body.rt-side-collapsed .side-brand,body.rt-side-collapsed .side-label,body.rt-side-collapsed .side-group,body.rt-side-collapsed .side-text{display:none}
+body.rt-side-collapsed .side-logo{justify-content:center;padding-left:0;padding-right:0}
+body.rt-side-collapsed .side-nav a,body.rt-side-collapsed .side-toggle{justify-content:center;padding-left:0;padding-right:0}
+body.rt-side-collapsed .side-toggle svg{transform:rotate(180deg)}
