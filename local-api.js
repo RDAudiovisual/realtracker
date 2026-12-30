@@ -82,6 +82,27 @@ function saveTimer() {
       });
     } catch (_) {}
   }
+  /* Som da pergunta "Você ainda está editando?" (0.3.2.16): duas notas
+     subindo, diferente do bipe de 4 notas do ciclo 45/15. */
+  function askTone() {
+    try {
+      var C = w.AudioContext || w.webkitAudioContext;
+      if (!C) return;
+      if (!audioContext) audioContext = new C();
+      var ctx = audioContext;
+      if (ctx.state === "suspended") ctx.resume();
+      [659, 988].forEach(function (freq, i) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = "sine"; osc.frequency.value = freq;
+        var at = ctx.currentTime + i * 0.22;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(0.7, at + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(at); osc.stop(at + 0.32);
+      });
+    } catch (_) {}
+  }
   function addSegment(start, end, project, stage, extra) {
     if (!project || !(end > start)) return null;
     var rec = {
@@ -662,6 +683,7 @@ function saveTimer() {
       }]);
     },
 
+    askTone: askTone,
     pauseAt: function(timestamp) {
       if (timer && timer.activityType === "reuniao") return live(); // reunião nunca pausa sozinha
       if (!timer || !timer.active || timer.paused) return live();

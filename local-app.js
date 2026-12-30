@@ -1806,34 +1806,98 @@
   }
 
 
-  // Premiere + inatividade: fora do Premiere e sem mouse/teclado por 2 min
-  // pausa o timer retroativamente e registra o tempo parado no projeto.
-  var idleChecking = false;
+  /* "Você ainda está editando?" (0.3.2.16, desenho e regra do Ruan):
+     timer rodando e fora do Premiere por 2 min (mexendo ou não) toca som e
+     abre o modal Sim/Não. Sim continua normal e pergunta de novo depois de
+     outro período de 2 min fora. Não subtrai o período fora do tempo
+     calculado e registra como fora do programa. 1 min sem clicar pausa
+     automático igual ao Não. Voltar pro Premiere fecha sem descontar.
+     Reunião nunca pergunta nem pausa sozinha. Substitui a regra antiga
+     (fora + 2 min sem mouse/teclado). */
+  var AWAY_LIMIT_MS = 120000, ASK_TIMEOUT_MS = 60000;
+  var idleChecking = false, awaySince = null, askEl = null, askTimeout = null;
+  function trAsk(t){ return window.RTI18N ? RTI18N.translateText(t) : t; }
+  function closeAsk(){
+    if (askTimeout) { clearTimeout(askTimeout); askTimeout = null; }
+    if (askEl) { askEl.remove(); askEl = null; }
+  }
+  function answerNo(){
+    var live = L.live(), timer = live.localTimer;
+    var start = awaySince, now = Date.now();
+    closeAsk(); awaySince = null;
+    if (!timer.active || timer.paused || !start) { refresh(); return; }
+    if (timer.currentStart && start < timer.currentStart) start = timer.currentStart;
+    var project = timer.project;
+    L.pauseAt(start);
+    L.addIdle(project, start, now);
+    refresh();
+    rtToast(trAsk("Timer pausado: o tempo fora do Premiere ficou registrado como fora do programa."));
+  }
+  function answerYes(){
+    closeAsk();
+    awaySince = Date.now(); // outro período de 2 min fora pergunta de novo
+  }
+  function openAsk(){
+    if (askEl) return;
+    if (L.askTone) L.askTone();
+    try {
+      var win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow();
+      if (win) {
+        if (win.unminimize) win.unminimize().catch(function(){});
+        if (win.show) win.show().catch(function(){});
+        if (win.setFocus) win.setFocus().catch(function(){});
+        if (win.requestUserAttention) win.requestUserAttention(1).catch(function(){});
+      }
+    } catch (e) {}
+    askEl = document.createElement("div");
+    askEl.id = "rt-still-editing";
+    askEl.className = "rt-ask-overlay";
+    askEl.setAttribute("role", "alertdialog");
+    askEl.setAttribute("aria-label", trAsk("Você ainda está editando?"));
+    var card = document.createElement("div"); card.className = "rt-ask-card";
+    var q = document.createElement("div"); q.className = "rt-ask-question";
+    q.textContent = trAsk("Você ainda está editando?");
+    var row = document.createElement("div"); row.className = "rt-ask-actions";
+    var yes = document.createElement("button");
+    yes.type = "button"; yes.className = "rt-ask-btn rt-ask-yes"; yes.textContent = trAsk("Sim");
+    yes.addEventListener("click", answerYes);
+    var no = document.createElement("button");
+    no.type = "button"; no.className = "rt-ask-btn rt-ask-no"; no.textContent = trAsk("Não");
+    no.addEventListener("click", answerNo);
+    row.appendChild(yes); row.appendChild(no);
+    card.appendChild(q); card.appendChild(row);
+    askEl.appendChild(card);
+    document.body.appendChild(askEl);
+    yes.focus();
+    askTimeout = setTimeout(answerNo, ASK_TIMEOUT_MS);
+  }
   function checkPremiereIdle() {
     if (idleChecking) return;
     var live = L.live();
     var timer = live.localTimer;
-    if (!timer.active || timer.paused || timer.phase !== "work") return;
-    if (timer.activityType === "reuniao") return; // reunião nunca pausa sozinha nem gera tempo parado
+    if (!timer.active || timer.paused || timer.phase !== "work" || timer.activityType === "reuniao") {
+      awaySince = null; closeAsk(); return;
+    }
     if (!window.__TAURI__ || !window.__TAURI__.core) return;
     idleChecking = true;
     window.__TAURI__.core.invoke("activity_status").then(function(status){
       idleChecking = false;
       var front = String(status.front_app || "");
-      var idleSeconds = Number(status.idle_seconds || 0);
       var inPremiere = /premiere/i.test(front);
-      if (!inPremiere && idleSeconds >= 120) {
-        var now = Date.now();
-        var idleStart = now - idleSeconds * 1000;
-        var project = timer.project;
-        L.pauseAt(idleStart);
-        L.addIdle(project, idleStart, now);
-        refresh();
-        rtAlert("Timer pausado automaticamente: você ficou " + Math.round(idleSeconds / 60) + " min fora do Premiere sem atividade. Esse tempo parado ficou registrado.");
-      }
+      var now = Date.now();
+      if (inPremiere) { awaySince = null; closeAsk(); return; }
+      if (!awaySince) awaySince = now;
+      if (!askEl && now - awaySince >= AWAY_LIMIT_MS) openAsk();
     }).catch(function(){ idleChecking = false; });
   }
-  setInterval(checkPremiereIdle, 10000);
+  setInterval(checkPremiereIdle, 5000);
+  // Gancho de teste (harness): simula a saída do Premiere sem esperar 2 min.
+  window.__rtStillEditing = {
+    check: checkPremiereIdle,
+    setAwaySince: function(ts){ awaySince = ts; },
+    awaySince: function(){ return awaySince; },
+    isOpen: function(){ return !!askEl; }
+  };
 
   function greeting() {
     var el = document.getElementById("rt-greeting");

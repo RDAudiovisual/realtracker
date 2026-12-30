@@ -12,6 +12,10 @@
     "sql:allow-select",
     "sql:allow-load",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    "core:window:allow-set-focus",
+    "core:window:allow-request-user-attention",
+    "core:window:allow-unminimize",
+    "core:window:allow-show"
   ]
 }
