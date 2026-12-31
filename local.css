@@ -254,11 +254,17 @@ body.rt-side-collapsed .side-toggle svg{transform:rotate(180deg)}
 .rt-project-stages{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-size:11.5px;color:var(--muted-foreground);white-space:nowrap}
 @media(max-width:760px){.rt-stage-grid{grid-template-columns:1fr}.rt-stage-cell-right{text-align:left;align-items:flex-start}.rt-stage-row{grid-template-columns:minmax(90px,1fr) 1fr 64px}}
 
-/* 0.3.2.16 — botão de recolher no topo esquerdo, ao lado dos botões da
-   janela (titleBarStyle Overlay; traffic lights em x=18, terminam ~x=70).
-   Botão fixo em left:84px, mesmo lugar expandida ou recolhida. */
-.side{padding-top:54px}
-.side-toggle{position:fixed;top:13px;left:84px;z-index:60;width:36px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);cursor:pointer}
+/* 0.3.2.17 — correção de diagramação do botão de recolher (print anotado
+   do Ruan): ao lado dos botões da janela, com respiro, sem encostar em
+   nada. Geometria: traffic lights x=18..~70 (centro y=26); botão fixo
+   x=82..118, y=11..41 (12px de respiro, mesmo centro). Logo desce para
+   y=68 (27px abaixo do botão). Sem savebar na barra do topo ("Tudo
+   salvo" foi para Configurações e o botão Desfazer saiu, decisão do
+   Ruan em 2026-12-31), recolhida nada cavalga com o botão. Mesmo
+   lugar expandida ou recolhida; botão fora da área de
+   arrasto da barra do topo. */
+.side{padding-top:68px}
+.side-toggle{position:fixed;top:11px;left:82px;z-index:60;width:36px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);cursor:pointer;-webkit-app-region:no-drag}
 .side-toggle svg{width:20px;height:20px;flex:none}
 .side-toggle:hover{color:var(--foreground);background:var(--fill)}
 body.rt-side-collapsed .side-toggle{justify-content:center;padding:0}
@@ -275,3 +281,26 @@ body.rt-side-collapsed .side-toggle svg{transform:none}
 .rt-ask-yes:hover{filter:brightness(1.12)}
 .rt-ask-no{border:1px solid #3f3f46;background:transparent;color:#F2F2F2}
 .rt-ask-no:hover{background:rgba(255,255,255,.08)}
+
+/* Financeiro novo (0.3.2.18): Variáveis, Custos Fixos por mês, Método 4D */
+.rt-fin-form{display:grid;grid-template-columns:minmax(220px,1.6fr) 150px 150px 170px auto;gap:12px;align-items:end;padding:4px 0 20px;border-bottom:1px solid var(--border-soft);margin-bottom:8px}
+.rt-4d-form{grid-template-columns:170px 150px minmax(220px,1.6fr) 170px auto}
+.rt-cost-form-6{grid-template-columns:minmax(180px,1.4fr) minmax(170px,1fr) 140px 120px 100px auto}
+@media(max-width:1180px){.rt-fin-form,.rt-4d-form{grid-template-columns:1fr 1fr}.rt-fin-form .rt-cost-add,.rt-4d-form .rt-cost-add{grid-column:1/-1;justify-content:center}.rt-cost-form-6{grid-template-columns:1fr 1fr 1fr}}
+@media(max-width:640px){.rt-fin-form,.rt-4d-form,.rt-cost-form-6{grid-template-columns:1fr}}
+.rt-month-nav strong{white-space:nowrap;text-transform:capitalize}
+.rt-month-input{width:160px}
+.rt-inline-select{width:132px;max-width:100%}
+.rt-pos{color:var(--foreground);font-weight:600}
+.rt-neg{color:var(--primary);font-weight:600}
+.rt-month-stats{margin-top:14px}
+.rt-glance{margin-bottom:0}
+.rt-card-sub{font-size:14px;margin:20px 0 10px}
+.rt-4d-bar{display:flex;height:14px;border-radius:999px;overflow:hidden;border:1px solid var(--border-soft);margin:2px 0 8px;background:var(--fill)}
+.rt-4d-bar span{display:block;height:100%}
+.rt-4d-legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted-foreground);font-size:12px;margin-bottom:6px}
+.rt-4d-legend i,.rt-4d-dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+.rt-4d-warn{color:var(--primary);font-weight:600;margin:8px 0}
+.rt-sum-ok{color:var(--foreground);font-weight:700;white-space:nowrap}
+.rt-sum-bad{color:var(--primary);font-weight:700;white-space:nowrap}
+.opt .money.rt-pct{width:130px;flex:none}

@@ -98,7 +98,7 @@
     });
   }
 
-  // Grava e mostra que salvou. opts.noUndo: não oferece "Desfazer" no aviso (usado pelo próprio desfazer).
+  // Grava e mostra que salvou (indicador em Configurações).
   function post(records, message, opts) {
     opts = opts || {};
     records.forEach(function (r) {
@@ -114,7 +114,7 @@
       .then(function () {
         setSave("saved");
         render(true);
-        if (message) toast(message, false, opts.noUndo ? null : undo);
+        if (message) toast(message);
       })
       .catch(function () {
         setSave("error");
@@ -125,17 +125,19 @@
   /* --- salvo / desfazer --------------------------------------------------------- */
 
   var saveTimer = null;
+  var saveState = "idle";
+  var SAVE_MAP = {
+    saving: ["Salvando…", "is-saving"],
+    saved: ["Salvo agora", "is-saved"],
+    idle: ["Tudo salvo", ""],
+    error: ["Não salvou", "is-error"],
+  };
   function setSave(state) {
+    saveState = SAVE_MAP[state] ? state : "idle";
     var el = document.getElementById("save-state");
-    if (!el) return;
     clearTimeout(saveTimer);
-    var map = {
-      saving: ["Salvando…", "is-saving"],
-      saved: ["Salvo agora", "is-saved"],
-      idle: ["Tudo salvo", ""],
-      error: ["Não salvou", "is-error"],
-    };
-    var v = map[state] || map.idle;
+    if (!el) return;
+    var v = SAVE_MAP[saveState];
     el.textContent = v[0];
     el.className = "save-state " + v[1];
     if (state === "saved") {
@@ -157,16 +159,9 @@
       toast("Não há nada para desfazer.");
       return;
     }
-    post([M.revertOf(last)], "Desfeito: " + M.describeChange(last), { noUndo: true });
+    post([M.revertOf(last)], "Desfeito: " + M.describeChange(last));
   }
 
-  function renderUndo() {
-    var btn = document.getElementById("undo-btn");
-    if (!btn) return;
-    var last = lastChange();
-    btn.disabled = !last;
-    btn.title = last ? "Desfazer: " + M.describeChange(last) + " (Cmd+Z)" : "Nada para desfazer";
-  }
 
   function postMeta(scope, key, field, value, message) {
     return post([{ type: "meta", scope: scope, key: key, field: field, value: value }], message);
@@ -187,27 +182,16 @@
   }
 
   var toastTimer = null;
-  // action: função do link "Desfazer" dentro do aviso (opcional).
-  function toast(text, bad, action) {
+  // Aviso sem botão: desfazer é só pelo Cmd+Z (decisão do Ruan, 2026-12-31).
+  function toast(text, bad) {
     var el = document.getElementById("toast");
     el.textContent = text;
-    if (action) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "toast-act";
-      b.textContent = "Desfazer";
-      b.addEventListener("click", function () {
-        el.hidden = true;
-        action();
-      });
-      el.appendChild(b);
-    }
     el.className = "toast" + (bad ? " is-bad" : "");
     el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       el.hidden = true;
-    }, action ? 6000 : 3200);
+    }, 3200);
   }
 
   function parseMoney(text) {
@@ -408,6 +392,7 @@
     var parts = h.split("/").filter(Boolean).map(decodeURIComponent);
     if (parts[0] === "projetos") return { name: "projects", q: q };
     if (parts[0] === "custos") return { name: "costs", q: q };
+    if (parts[0] === "variaveis") return { name: "variables", q: q };
     if (parts[0] === "equipamentos") return { name: "equipment", q: q };
     if (parts[0] === "orcamento") return { name: "quote", q: q };
     if (parts[0] === "servicos") return { name: "services", q: q };
@@ -1430,22 +1415,275 @@
     });
     return html;
   }
+
+  /* --- Financeiro novo (0.3.2.18): Método 4D, Variáveis, Custos Fixos ---
+     Divisão só do que entra de projeto; receita variável não divide.
+     Banco próprio: saldo acumulado por divisão, entrada automática ao
+     marcar pago/recebido, retirada anotada no próprio banco. */
+  var DIVISIONS = [
+    { id: "das", label: "DAS", color: "#FB3640" },
+    { id: "reserva", label: "Reserva", color: "#3B82C4" },
+    { id: "lucro", label: "Lucro", color: "#8E8E99" },
+    { id: "prolabore", label: "Pró-labore", color: "#F2F2F2" }
+  ];
+  function divisionLabel(id) {
+    var d = DIVISIONS.find(function (x) { return x.id === id; });
+    return d ? d.label : id;
+  }
+  // Dinheiro com centavos nas telas novas (divisão e contas fecham no centavo).
+  function fmtCents(v) {
+    if (v == null || !isFinite(v)) return "—";
+    try {
+      return "R$ " + Number(v).toLocaleString(window.RTI18N ? RTI18N.locale() : "pt-BR",
+        { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    } catch (e) { return "R$ " + Number(v).toFixed(2); }
+  }
+  function pctText(v) { return numVal(Math.round(Number(v) * 100) / 100) + "%"; }
+  function finMonth(view) {
+    var key = "rt.finMonth." + view;
+    try {
+      var saved = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (saved && typeof saved.y === "number" && typeof saved.m === "number") return saved;
+    } catch (e) {}
+    var n = new Date();
+    return { y: n.getFullYear(), m: n.getMonth() };
+  }
+  function setFinMonth(view, mm) {
+    try { sessionStorage.setItem("rt.finMonth." + view, JSON.stringify(mm)); } catch (e) {}
+  }
+  function monthNav(view, mm) {
+    var prev = shiftMonth(mm, -1), next = shiftMonth(mm, 1);
+    return '<div class="cal-nav rt-month-nav">' +
+      '<button type="button" class="icon-btn" data-action="fin-month" data-view="' + view + '" data-month="' + ymKey(prev.y, prev.m) + '" aria-label="Mês anterior">‹</button>' +
+      '<strong>' + esc(cap(fmtMonth.format(new Date(mm.y, mm.m, 1)))) + '</strong>' +
+      '<button type="button" class="icon-btn" data-action="fin-month" data-view="' + view + '" data-month="' + ymKey(next.y, next.m) + '" aria-label="Próximo mês">›</button>' +
+      '<input type="month" class="input input-sm rt-month-input" data-action="fin-month-input" data-view="' + view + '" value="' + ymKey(mm.y, mm.m) + '" aria-label="Escolher mês"></div>';
+  }
+  function todayKey() { return M.dayKey(Date.now()); }
+  function defaultEntryDate(mm) {
+    var n = new Date();
+    if (mm.y === n.getFullYear() && mm.m === n.getMonth()) return todayKey();
+    return ymKey(mm.y, mm.m) + "-01";
+  }
+  function variableTotals(ym) {
+    var list = window.TTLocal && TTLocal.variableEntries ? TTLocal.variableEntries() : [];
+    var month = list.filter(function (e) { return e.date.slice(0, 7) === ym; });
+    var rec = month.filter(function (e) { return e.type === "receita"; })
+      .reduce(function (a, e) { return a + (Number(e.value) || 0); }, 0);
+    var des = month.filter(function (e) { return e.type === "despesa"; })
+      .reduce(function (a, e) { return a + (Number(e.value) || 0); }, 0);
+    return { list: month, receitas: rec, despesas: des, saldo: rec - des };
+  }
+  function costsMonthTotals(ym) {
+    var costs = window.TTLocal && TTLocal.costs ? TTLocal.costs() : [];
+    var total = 0, pago = 0;
+    costs.forEach(function (c) {
+      var st = TTLocal.costMonthState(c, ym);
+      total += st.value;
+      if (st.status === "pago") pago += st.value;
+    });
+    return { total: total, pago: pago, pendente: total - pago };
+  }
+  function viewVariables() {
+    var mm = finMonth("variaveis");
+    var ym = ymKey(mm.y, mm.m);
+    var t = variableTotals(ym);
+    var rows = t.list.slice().sort(function (a, b) {
+      return a.date === b.date ? String(b.id).localeCompare(String(a.id)) : (a.date < b.date ? 1 : -1);
+    }).map(function (e) {
+      if (isEditing("variables", e.id)) return '<tr class="rt-editing-row">' +
+        '<td><label class="rt-field"><span>Nome do lugar, pessoa, etc.</span><input id="rt-edit-name" class="input" value="' + attr(e.name) + '"></label></td>' +
+        '<td><label class="rt-field"><span>Data</span><input id="rt-edit-date" type="date" class="input" value="' + attr(e.date) + '"></label></td>' +
+        '<td><label class="rt-field"><span>Tipo</span><select id="rt-edit-type" class="select">' +
+        '<option value="receita"' + (e.type === "receita" ? " selected" : "") + '>Receita</option>' +
+        '<option value="despesa"' + (e.type === "despesa" ? " selected" : "") + '>Despesa</option></select></label></td>' +
+        '<td><label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-edit-value" class="input" inputmode="decimal" value="' + attr(moneyValue(e.value)) + '"></span></label></td>' +
+        '<td class="num">' + saveCancelBtns("var-save") + '</td></tr>';
+      return '<tr><td class="name">' + esc(e.name) + '</td><td class="muted">' + esc(fmtDateKey(e.date)) + '</td>' +
+        '<td><select class="select rt-inline-select" data-var-type="' + attr(e.id) + '" aria-label="Tipo">' +
+        '<option value="receita"' + (e.type === "receita" ? " selected" : "") + '>Receita</option>' +
+        '<option value="despesa"' + (e.type === "despesa" ? " selected" : "") + '>Despesa</option></select></td>' +
+        '<td class="num ' + (e.type === "receita" ? "rt-pos" : "rt-neg") + '">' + (e.type === "receita" ? "+ " : "− ") + fmtCents(e.value) + '</td>' +
+        '<td class="num">' + editBtn("variables", e.id) +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="var-delete" data-id="' + attr(e.id) + '" data-name="' + attr(e.name) + '">Excluir</button></td></tr>';
+    }).join("");
+    var stats = '<div class="rt-stats rt-stats-3">' +
+      statPill("Receitas do mês", fmtCents(t.receitas), "receita variável não divide no Método 4D") +
+      statPill("Despesas do mês", fmtCents(t.despesas), "despesa avulsa do mês") +
+      statPill("Saldo variáveis", fmtCents(t.saldo), "receitas menos despesas") + '</div>';
+    return '<div class="head"><h1>Variáveis</h1><span class="spacer"></span>' + monthNav("variaveis", mm) + '</div>' + stats +
+      '<div class="card"><h2>Variáveis</h2>' +
+      '<p class="muted small">Receita sem vínculo com projeto e despesa avulsa. Não entra na divisão do Método 4D.</p>' +
+      '<div class="rt-fin-form">' +
+      '<label class="rt-field rt-field-name"><span>Nome do lugar, pessoa, etc.</span><input id="rt-var-name" class="input" placeholder="Ex.: Mercado, cliente avulso, Uber"></label>' +
+      '<label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-var-value" class="input" inputmode="decimal" placeholder="0,00"></span></label>' +
+      '<label class="rt-field"><span>Tipo</span><select id="rt-var-type" class="select"><option value="receita">Receita</option><option value="despesa">Despesa</option></select></label>' +
+      '<label class="rt-field"><span>Data</span><input id="rt-var-date" type="date" class="input" value="' + defaultEntryDate(mm) + '"></label>' +
+      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="var-add">Adicionar</button></div>' +
+      '<div class="rt-table-wrap"><table class="table"><thead><tr><th>Nome</th><th>Data</th><th>Tipo</th><th class="num">Valor</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="5" class="muted table-empty">Nenhum lançamento variável neste mês.</td></tr>') +
+      '</tbody></table></div></div>';
+  }
+  function ledgerInRange(ledger, from, to) {
+    var fromKey = from != null ? M.dayKey(from) : null;
+    var toKey = to != null ? M.dayKey(to) : null;
+    return ledger.filter(function (e) {
+      if (fromKey && e.date < fromKey) return false;
+      if (toKey && e.date >= toKey) return false;
+      return true;
+    });
+  }
+  function method4dCard(r) {
+    var L = window.TTLocal;
+    var pcts = L && L.method4dPercents ? L.method4dPercents() : { das: 5, reserva: 10, lucro: 20, prolabore: 65 };
+    var ledger = L && L.method4dLedger ? L.method4dLedger() : [];
+    var balances = L && L.method4dBalances ? L.method4dBalances(ledger) : { das: 0, reserva: 0, lucro: 0, prolabore: 0 };
+    var period = ledgerInRange(ledger, r.from, r.to);
+    var entradas = period.filter(function (e) { return e.kind === "entrada"; });
+    var retiradas = period.filter(function (e) { return e.kind === "retirada"; });
+    var sumPct = DIVISIONS.reduce(function (a, d) { return a + (Number(pcts[d.id]) || 0); }, 0);
+    var periodSplit = { das: 0, reserva: 0, lucro: 0, prolabore: 0 };
+    var periodBase = 0;
+    entradas.forEach(function (e) {
+      periodBase += Number(e.amount) || 0;
+      DIVISIONS.forEach(function (d) { periodSplit[d.id] += Number(e.splits && e.splits[d.id]) || 0; });
+    });
+    var stats = '<div class="rt-stats rt-stats-4">' + DIVISIONS.map(function (d) {
+      return statPill(d.label, fmtCents(periodSplit[d.id]),
+        pctText(pcts[d.id]) + ' do recebido · saldo acumulado ' + fmtCents(balances[d.id]));
+    }).join("") + '</div>';
+    var bar = '<div class="rt-4d-bar" aria-hidden="true">' + DIVISIONS.map(function (d) {
+      var w = sumPct > 0 ? (Number(pcts[d.id]) || 0) / sumPct * 100 : 0;
+      return '<span style="width:' + w.toFixed(2) + '%;background:' + d.color + '"></span>';
+    }).join("") + '</div>' +
+      '<div class="rt-4d-legend">' + DIVISIONS.map(function (d) {
+        return '<span><i style="background:' + d.color + '"></i><span>' + esc(d.label) + '</span> ' + pctText(pcts[d.id]) + '</span>';
+      }).join("") + '</div>';
+    var warn = Math.abs(sumPct - 100) > 0.001
+      ? '<p class="rt-4d-warn">A soma dos percentuais está em ' + pctText(sumPct) + '. Precisa fechar 100% para dividir todo o recebido. Ajuste em Configurações.</p>' : '';
+    var entradaRows = entradas.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (e) {
+      return '<tr><td class="name">' + esc(e.label || "Projeto") + '</td><td class="muted">' + esc(fmtDateKey(e.date)) + '</td>' +
+        '<td class="num">' + fmtCents(e.amount) + '</td>' +
+        DIVISIONS.map(function (d) { return '<td class="num">' + fmtCents(e.splits && e.splits[d.id]) + '</td>'; }).join("") + '</tr>';
+    }).join("");
+    var retiradaRows = retiradas.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (e) {
+      if (isEditing("withdrawals", e.id)) return '<tr class="rt-editing-row">' +
+        '<td><label class="rt-field"><span>Divisão</span><select id="rt-edit-division" class="select">' +
+        DIVISIONS.map(function (d) { return '<option value="' + d.id + '"' + (e.division === d.id ? " selected" : "") + '>' + esc(d.label) + '</option>'; }).join("") +
+        '</select></label></td>' +
+        '<td><label class="rt-field"><span>Data</span><input id="rt-edit-date" type="date" class="input" value="' + attr(e.date) + '"></label></td>' +
+        '<td><label class="rt-field"><span>Motivo</span><input id="rt-edit-name" class="input" value="' + attr(e.reason || "") + '"></label></td>' +
+        '<td><label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-edit-value" class="input" inputmode="decimal" value="' + attr(moneyValue(e.amount)) + '"></span></label></td>' +
+        '<td class="num">' + saveCancelBtns("withdrawal-save") + '</td></tr>';
+      return '<tr><td class="name">' + esc(divisionLabel(e.division)) + '</td><td class="muted">' + esc(fmtDateKey(e.date)) + '</td>' +
+        '<td>' + esc(e.reason || "—") + '</td><td class="num rt-neg">− ' + fmtCents(e.amount) + '</td>' +
+        '<td class="num">' + editBtn("withdrawals", e.id) +
+        '<button type="button" class="btn btn-sm btn-danger" data-rt-action="withdrawal-delete" data-id="' + attr(e.id) + '">Excluir</button></td></tr>';
+    }).join("");
+    // Histórico por mês/ano: todos os meses com movimento no banco.
+    var byMonth = {};
+    ledger.forEach(function (e) {
+      var ym = e.date.slice(0, 7);
+      if (!byMonth[ym]) byMonth[ym] = { base: 0, das: 0, reserva: 0, lucro: 0, prolabore: 0, retiradas: 0 };
+      if (e.kind === "entrada") {
+        byMonth[ym].base += Number(e.amount) || 0;
+        DIVISIONS.forEach(function (d) { byMonth[ym][d.id] += Number(e.splits && e.splits[d.id]) || 0; });
+      } else byMonth[ym].retiradas += Number(e.amount) || 0;
+    });
+    var historyRows = Object.keys(byMonth).sort().reverse().map(function (ym) {
+      var h = byMonth[ym], p = ym.split("-");
+      return '<tr><td class="name">' + esc(cap(fmtMonth.format(new Date(Number(p[0]), Number(p[1]) - 1, 1)))) + '</td>' +
+        '<td class="num">' + fmtCents(h.base) + '</td>' +
+        DIVISIONS.map(function (d) { return '<td class="num">' + fmtCents(h[d.id]) + '</td>'; }).join("") +
+        '<td class="num">' + fmtCents(h.retiradas) + '</td></tr>';
+    }).join("");
+    var retiradaTotal = retiradas.reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
+    return '<div class="card"><h2>Método 4D</h2>' +
+      '<p class="muted small">Divisão do recebido de projetos no período selecionado. Receita variável não divide. ' +
+      'A entrada nasce quando você marca o projeto ou cliente fixo como pago/recebido em dinheiro; permuta não divide e misto divide só a parte em dinheiro. ' +
+      'Recebimentos passados não foram divididos retroativamente.</p>' +
+      '<p class="muted small"><span>Dividido no período</span>: ' + fmtCents(periodBase) +
+      ' · ' + fmtCents(retiradaTotal) + ' <span>em retiradas no período</span>.</p>' + warn + stats + bar +
+      '<h3 class="rt-card-sub">Retirada</h3>' +
+      '<div class="rt-fin-form rt-4d-form">' +
+      '<label class="rt-field"><span>Divisão</span><select id="rt-wd-division" class="select">' +
+      DIVISIONS.map(function (d) { return '<option value="' + d.id + '">' + esc(d.label) + '</option>'; }).join("") + '</select></label>' +
+      '<label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-wd-value" class="input" inputmode="decimal" placeholder="0,00"></span></label>' +
+      '<label class="rt-field rt-field-name"><span>Motivo</span><input id="rt-wd-reason" class="input" placeholder="Ex.: paguei o DAS do mês"></label>' +
+      '<label class="rt-field"><span>Data</span><input id="rt-wd-date" type="date" class="input" value="' + todayKey() + '"></label>' +
+      '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="withdrawal-add">Lançar retirada</button></div>' +
+      '<div class="rt-table-wrap"><table class="table"><thead><tr><th>Retirada de</th><th>Data</th><th>Motivo</th><th class="num">Valor</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (retiradaRows || '<tr><td colspan="5" class="muted table-empty">Nenhuma retirada neste período.</td></tr>') +
+      '</tbody></table></div>' +
+      '<h3 class="rt-card-sub">Entradas divididas</h3>' +
+      '<div class="rt-table-wrap"><table class="table"><thead><tr><th>Recebido de</th><th>Data</th><th class="num">Recebido</th>' +
+      DIVISIONS.map(function (d) { return '<th class="num">' + esc(d.label) + '</th>'; }).join("") +
+      '</tr></thead><tbody>' +
+      (entradaRows || '<tr><td colspan="7" class="muted table-empty">Nenhum recebimento de projeto dividido neste período.</td></tr>') +
+      '</tbody></table></div>' +
+      '<p class="muted small">Entrada dividida não se edita à mão: desmarcar o pago do projeto estorna a entrada; mudar o valor cobrado com o projeto pago recalcula a divisão.</p>' +
+      '<h3 class="rt-card-sub">Histórico por mês</h3>' +
+      '<div class="rt-table-wrap"><table class="table"><thead><tr><th>Mês</th><th class="num">Recebido de projetos</th>' +
+      DIVISIONS.map(function (d) { return '<th class="num">' + esc(d.label) + '</th>'; }).join("") +
+      '<th class="num">Retiradas</th></tr></thead><tbody>' +
+      (historyRows || '<tr><td colspan="7" class="muted table-empty">O banco do Método 4D ainda está vazio.</td></tr>') +
+      '</tbody></table></div></div>';
+  }
+  function monthGlanceCard() {
+    var n = new Date();
+    var ym = ymKey(n.getFullYear(), n.getMonth());
+    var mc = summaryCalc(new Date(n.getFullYear(), n.getMonth(), 1).getTime(),
+      new Date(n.getFullYear(), n.getMonth() + 1, 1).getTime());
+    var vt = variableTotals(ym);
+    var ct = costsMonthTotals(ym);
+    return '<div class="card"><h2>O mês em uma olhada</h2>' +
+      '<div class="rt-stats rt-stats-3 rt-glance">' +
+      statPill("Recebido de projetos", fmtCents(mc.faturado), "dinheiro recebido neste mês") +
+      statPill("Saldo variáveis", fmtCents(vt.saldo), "receitas menos despesas variáveis") +
+      statPill("Custos fixos pendentes", fmtCents(ct.pendente), "ainda não pagos neste mês") +
+      '</div></div>';
+  }
+
+  /* Custos Fixos é um só (0.3.2.18): esta aba continua precificando a
+     hora e ganha vencimento + Pago/Pendente por mês, repetindo todo mês
+     com histórico preservado. Mês pago guarda o valor daquele mês. */
   function viewCosts() {
     var s = settings();
     var costs = window.TTLocal && window.TTLocal.costs ? window.TTLocal.costs() : [];
     var monthly = monthlyCosts();
     var lv = priceLevels();
+    var mm = finMonth("custos");
+    var ym = ymKey(mm.y, mm.m);
+    var now = new Date();
+    var curYm = ymKey(now.getFullYear(), now.getMonth());
+    var totals = costsMonthTotals(ym);
     var costCats = ["Assinaturas e programas","Equipamentos","Internet e telefone","Impostos e MEI","Transporte","Alimentação","Marketing","Outros"];
     var costRows = costs.map(function(c){
+      var st = TTLocal.costMonthState(c, ym);
       if (isEditing("costs", c.id)) return '<tr class="rt-editing-row">' + selCell("costs", c.id) +
         '<td><label class="rt-field"><span>Nome do custo</span><input id="rt-edit-name" class="input" value="' + attr(c.name) + '"></label></td>' +
         '<td><label class="rt-field"><span>Categoria</span><select id="rt-edit-category" class="select">' + costCats.map(function(cat){ return '<option' + (cat===(c.category||"Outros") ? ' selected' : '') + '>' + esc(cat) + '</option>'; }).join("") + '</select></label></td>' +
         '<td><label class="rt-field"><span>Valor</span><span class="money"><span>R$</span><input id="rt-edit-value" class="input" inputmode="decimal" value="' + attr(moneyValue(c.value)) + '"></span></label></td>' +
         '<td><label class="rt-field"><span>Período</span><select id="rt-edit-period" class="select"><option value="month"' + (c.period!=="year" ? ' selected' : '') + '>por mês</option><option value="year"' + (c.period==="year" ? ' selected' : '') + '>por ano</option></select></label></td>' +
+        '<td><label class="rt-field"><span>Vence dia</span><input id="rt-edit-dueday" class="input" inputmode="numeric" placeholder="—" value="' + attr(c.dueDay != null ? c.dueDay : "") + '"></label></td>' +
+        '<td class="muted">' + (st.status === "pago" ? "Pago" : "Pendente") + '</td>' +
         '<td class="num">' + saveCancelBtns("cost-save") + '</td></tr>';
-      return '<tr>' + selCell("costs", c.id) + '<td class="name">' + esc(c.name) + '</td><td><span class="pill">' + esc(c.category || "Outros") + '</span></td><td class="num">' + M.fmtMoney(Number(c.value)) +
-        '</td><td class="muted">' + (c.period === "year" ? "por ano" : "por mês") +
-        '</td><td class="num">' + editBtn("costs", c.id) + '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-cost" data-id="' + attr(c.id) + '">Excluir</button></td></tr>';
+      var cadastroMonthly = c.period === "year" ? Number(c.value) / 12 : Number(c.value);
+      var valueNote = Math.abs(st.value - cadastroMonthly) > 0.004
+        ? '<div class="muted small">valor pago neste mês · cadastro ' + fmtCents(cadastroMonthly) + '/mês</div>' : '';
+      var late = st.status !== "pago" && c.dueDay != null &&
+        (ym < curYm || (ym === curYm && Number(c.dueDay) < now.getDate()));
+      var venc = c.dueDay != null
+        ? '<span class="' + (late ? "rt-neg" : "muted") + '">dia ' + esc(c.dueDay) + (late ? " · vencido" : "") + '</span>'
+        : '<span class="muted">—</span>';
+      return '<tr>' + selCell("costs", c.id) + '<td class="name">' + esc(c.name) + '</td><td><span class="pill">' + esc(c.category || "Outros") + '</span></td>' +
+        '<td class="num">' + fmtCents(st.value) + valueNote + '</td>' +
+        '<td class="muted">' + (c.period === "year" ? "por ano" : "por mês") + '</td>' +
+        '<td>' + venc + '</td>' +
+        '<td><select class="select rt-inline-select" data-cost-status="' + attr(c.id) + '" data-month="' + ym + '" aria-label="Situação">' +
+        '<option value="pendente"' + (st.status !== "pago" ? " selected" : "") + '>Pendente</option>' +
+        '<option value="pago"' + (st.status === "pago" ? " selected" : "") + '>Pago</option></select></td>' +
+        '<td class="num">' + editBtn("costs", c.id) + '<button type="button" class="btn btn-sm btn-danger" data-rt-action="delete-cost" data-id="' + attr(c.id) + '">Excluir</button></td></tr>';
     }).join("");
     var byCategory = {};
     costs.forEach(function(c){
@@ -1471,18 +1709,24 @@
       '<label class="rt-field"><span>Objetivo de valor da hora</span><span class="money"><span>R$</span><input class="input" inputmode="decimal" data-meta="user|me|goal" value="' + attr(moneyValue(s.goal)) + '" placeholder="100"></span></label>' +
       '<p class="muted small rt-cost-inputs-note">Custo mensal completo: ' + M.fmtMoney(monthlyTotal()) + '/mês (operação ' + M.fmtMoney(monthly) + ' + pró-labore ' + M.fmtMoney(metaSetting("proLabore")) + ' + depreciação ' + M.fmtMoney(depreciationTotal()) + '). O valor da hora sai dessa conta e não é editável.</p>' +
       '</div>';
-    return '<div class="head"><h1>Custos operacionais</h1></div>' + stats +
-      '<div class="card"><h2>Custos operacionais</h2>' + inputs +
-      '<div class="rt-cost-form">' +
+    var monthStats = '<div class="rt-stats rt-stats-3 rt-month-stats">' +
+      statPill("Total do mês", fmtCents(totals.total), "equivalente mensal dos custos fixos") +
+      statPill("Já pago", fmtCents(totals.pago), "pago neste mês") +
+      statPill("Pendente", fmtCents(totals.pendente), "ainda não pago neste mês") + '</div>';
+    return '<div class="head"><h1>Custos operacionais</h1><span class="spacer"></span>' + monthNav("custos", mm) + '</div>' + stats +
+      '<div class="card"><h2>Custos operacionais</h2>' + inputs + monthStats +
+      '<p class="muted small">Custos fixos repetem todo mês: marque Pago ou Pendente em cada mês, sem apagar o histórico. Editar o valor do cadastro não reescreve mês passado já pago.</p>' +
+      '<div class="rt-cost-form rt-cost-form-6">' +
       '<label class="rt-field rt-field-name"><span>Nome do custo</span><input id="rt-cost-name" class="input" placeholder="Ex.: Premiere"></label>' +
       '<label class="rt-field"><span>Categoria</span><select id="rt-cost-category" class="select"><option>Assinaturas e programas</option><option>Equipamentos</option><option>Internet e telefone</option><option>Impostos e MEI</option><option>Transporte</option><option>Alimentação</option><option>Marketing</option><option>Outros</option></select></label>' +
       '<label class="rt-field rt-field-value"><span>Valor</span><span class="money"><span>R$</span><input id="rt-cost-value" class="input" inputmode="decimal" placeholder="0,00"></span></label>' +
       '<label class="rt-field rt-field-period"><span>Período</span><select id="rt-cost-period" class="select"><option value="month">por mês</option><option value="year">por ano</option></select></label>' +
+      '<label class="rt-field"><span>Vence dia</span><input id="rt-cost-dueday" class="input" inputmode="numeric" placeholder="10"></label>' +
       '<button type="button" class="btn btn-primary rt-cost-add" data-rt-action="add-cost">Adicionar</button>' +
       '</div>' +
-      selToolbar("costs") + '<table class="table"><thead><tr>' + selHead("costs") + '<th>Custo</th><th>Categoria</th><th class="num">Valor</th><th>Período</th><th class="num">Ações</th></tr></thead><tbody>' +
-      (costRows || '<tr><td colspan="5" class="muted table-empty">Nenhum custo cadastrado ainda.</td></tr>') +
-      '</tbody></table>' +
+      selToolbar("costs") + '<div class="rt-table-wrap"><table class="table"><thead><tr>' + selHead("costs") + '<th>Custo</th><th>Categoria</th><th class="num">Valor no mês</th><th>Período</th><th>Vencimento</th><th>Situação</th><th class="num">Ações</th></tr></thead><tbody>' +
+      (costRows || '<tr><td colspan="7" class="muted table-empty">Nenhum custo cadastrado ainda.</td></tr>') +
+      '</tbody></table></div>' +
       categoryTotals +
       '<p><strong>Total mensal equivalente: ' + M.fmtMoney(monthly) + '/mês</strong></p></div>';
   }
@@ -2334,7 +2578,7 @@
         '</td><td class="num">' + (mc.horaMedia != null ? M.fmtMoney(mc.horaMedia) + "/h" : "—") + "</td></tr>";
     }).join("");
     return '<div class="head"><h1>Resumo anual</h1><span class="spacer"></span>' + filter + "</div>" +
-      stats + barterStats + idleStats +
+      stats + barterStats + idleStats + monthGlanceCard() + method4dCard(r) +
       '<div class="card"><h2>Faturado × Previsto × Tempo médio ' + esc(r.label) + "</h2>" + summaryPie(c) +
       '<p class="muted small">Faturado é só dinheiro recebido, no mês do recebimento: projeto pago entra pela data "pago em" e a parte em dinheiro da mensalidade/extras de cliente fixo pelo mês vencido. Permuta recebida aparece separada pelo valor equivalente e nunca entra na previsão de caixa. Projeto pago antigo sem data entra pelo mês do tempo editado, até você preencher o "pago em". A receber em dinheiro entra como previsto pela data de entrega (vencido e não recebido conta no período atual). Tempo médio editando é o tempo total do período dividido pelos projetos com tempo e entregas de cliente fixo do período.</p></div>' +
       '<div class="grid two">' + rankingCard("Ranking por cliente " + year, annualRanking(year).byClient, "Projetos/meses", true) +
@@ -2416,22 +2660,36 @@
 
   /* --- opções ------------------------------------------------------------------- */
 
+  /* Configurações em três seções (0.3.2.18): Geral, Ritmo de trabalho
+     e Método 4D. O indicador "Tudo salvo" mora na Geral. */
   function viewOptions() {
     var s = settings();
-    function sw(field, title, sub) {
-      var on = s[field] === true;
-      return (
-        '<div class="opt"><div class="opt-text"><div class="opt-title">' + esc(title) + '</div><div class="opt-sub">' + esc(sub) + "</div></div>" +
-        '<button type="button" class="switch' + (on ? " is-on" : "") + '" role="switch" aria-checked="' + on + '" data-action="setting-toggle" data-field="' + field + '"></button></div>'
-      );
-    }
-    var idleOptions = [2, 3, 5, 10, 15, 20, 30]
-      .map(function (n) {
-        return '<option value="' + n + '"' + (Number(s.idleMinutes) === n ? " selected" : "") + ">" + n + " min</option>";
-      })
-      .join("");
+    var pcts = window.TTLocal && TTLocal.method4dPercents ? TTLocal.method4dPercents()
+      : { das: 5, reserva: 10, lucro: 20, prolabore: 65 };
+    var sumPct = DIVISIONS.reduce(function (a, d) { return a + (Number(pcts[d.id]) || 0); }, 0);
+    var sumOk = Math.abs(sumPct - 100) <= 0.001;
+    var pctRows = DIVISIONS.map(function (d) {
+      return '<div class="opt"><div class="opt-text"><div class="opt-title"><i class="rt-4d-dot" style="background:' + d.color + '"></i>' + esc(d.label) + '</div></div>' +
+        '<span class="money rt-unit rt-pct"><input class="input" inputmode="decimal" data-method4d-pct="' + d.id + '" value="' + attr(numVal(pcts[d.id])) + '" aria-label="' + attr(d.label) + '"><span>%</span></span></div>';
+    }).join("");
     return (
       '<div class="head"><h1>Configurações</h1></div>' +
+      '<div class="card" id="rt-config-geral"><h2>Geral</h2>' +
+      '<p class="muted small">Linguagem, atualização, aparência e dados.</p>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Idioma</div><div class="opt-sub">Português, inglês ou espanhol.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-pt">Português</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Tema</div><div class="opt-sub">Claro, escuro vantablack ou automático pelo sistema.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-light">Claro</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-dark">Escuro</button>' +
+      '<button type="button" class="btn btn-sm" data-rt-action="theme-auto">Automático</button></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.18. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Salvamento</div><div class="opt-sub">Estado da gravação dos seus registros neste Mac. Para desfazer a última alteração, use Cmd+Z.</div></div><span id="save-state" class="save-state ' + SAVE_MAP[saveState][1] + '">' + SAVE_MAP[saveState][0] + '</span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Baixar meus dados</div><div class="opt-sub">Uma cópia de tudo o que está neste computador. A planilha abre no Excel ou no Google Planilhas.</div></div>' +
+      '<button type="button" class="btn btn-sm" data-action="download-csv">Planilha (.csv)</button><button type="button" class="btn btn-sm" data-action="download-json">Arquivo completo (.json)</button></div></div>' +
       '<div class="card"><h2>Ritmo de trabalho</h2>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo trabalhando</div><div class="opt-sub">Minutos de foco por ciclo. Padrão 45.</div></div>' +
       '<span class="money rt-unit"><input class="input" inputmode="numeric" data-meta="user|me|workMinutes" value="' + attr(moneyValue((window.TTLocal&&TTLocal.meta("user","me","workMinutes"))||45)) + '"><span>min</span></span></div>' +
@@ -2442,22 +2700,12 @@
       '<div class="opt"><div class="opt-text"><div class="opt-title">Jornada de hoje</div><div class="opt-sub" id="rt-day-plan-summary">Jornada e almoço do dia.</div></div>' +
       '<button type="button" class="btn btn-sm" data-rt-action="day-plan-open">Como vai ser hoje?</button></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Tempo real no programa hoje</div><div class="opt-sub" id="rt-today-actual">Calculando…</div></div></div></div>' +
-      '<div class="card"><h2>Aparência</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Tema</div><div class="opt-sub">Claro, escuro vantablack ou automático pelo sistema.</div></div>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="theme-light">Claro</button>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="theme-dark">Escuro</button>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="theme-auto">Automático</button></div>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Idioma</div><div class="opt-sub">Português, inglês ou espanhol.</div></div>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="lang-pt">Português</button>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="lang-en">English</button>' +
-      '<button type="button" class="btn btn-sm" data-rt-action="lang-es">Español</button></div></div>' +
-      '<div class="card"><h2>Atualização</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.16. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
-      '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div></div>' +
-      '<div class="card"><h2>Seus dados</h2>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Baixar meus dados</div><div class="opt-sub">Uma cópia de tudo o que está neste computador. A planilha abre no Excel ou no Google Planilhas.</div></div>' +
-      '<button type="button" class="btn btn-sm" data-action="download-csv">Planilha (.csv)</button><button type="button" class="btn btn-sm" data-action="download-json">Arquivo completo (.json)</button></div></div>'
+      '<div class="card"><h2>Método 4D</h2>' +
+      '<p class="muted small">Divisão percentual do que entra de projeto. Receita variável não divide. A soma precisa fechar 100%.</p>' +
+      pctRows +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Soma</div><div class="opt-sub">' +
+      (sumOk ? 'Fecha 100%.' : 'A soma está em ' + pctText(sumPct) + '. Precisa fechar 100% para dividir todo o recebido.') +
+      '</div></div><span class="' + (sumOk ? 'rt-sum-ok' : 'rt-sum-bad') + '">' + pctText(sumPct) + '</span></div></div>'
     );
   }
 
@@ -2530,6 +2778,12 @@
     }
     if (action === "range-close") {
       S.rangeOpen = false;
+      return render(true);
+    }
+    if (action === "fin-month") {
+      var fmParts = String(el.getAttribute("data-month") || "").split("-");
+      if (fmParts.length === 2) setFinMonth(el.getAttribute("data-view"),
+        { y: Number(fmParts[0]), m: Number(fmParts[1]) - 1 });
       return render(true);
     }
     if (action === "summary-period") {
@@ -2735,6 +2989,12 @@
     if (action === "setting-select") {
       return postMeta("user", "me", el.getAttribute("data-field"), Number(el.value), "Opção salva");
     }
+    if (action === "fin-month-input" && el.value) {
+      var fiParts = String(el.value).split("-");
+      if (fiParts.length === 2) setFinMonth(el.getAttribute("data-view"),
+        { y: Number(fiParts[0]), m: Number(fiParts[1]) - 1 });
+      return render(true);
+    }
     if (action === "day-pick" && el.value) return go("#/dia/" + el.value);
     if (action === "range" && el.value) {
       S.range = S.range || {};
@@ -2755,8 +3015,6 @@
     }
   });
 
-  var undoBtn = document.getElementById("undo-btn");
-  if (undoBtn) undoBtn.addEventListener("click", undo);
   document.addEventListener("keydown", function (e) {
     // Cmd+Z / Ctrl+Z desfaz (fora de campos de texto, onde o atalho é do próprio campo).
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === "z" || e.key === "Z") && !busyTyping()) {
@@ -2777,7 +3035,6 @@
   }
 
   function render(force) {
-    renderUndo();
     if (!force && busyTyping()) return;
     var r = route();
     document.querySelectorAll("[data-nav]").forEach(function (a) {
@@ -2795,10 +3052,11 @@
         : '<p class="loading">Carregando…</p>';
       return;
     }
-    if ((r.name === "projects" || r.name === "costs" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient" || r.name === "freelas" || r.name === "demands") && !force) return;
+    if ((r.name === "projects" || r.name === "costs" || r.name === "variables" || r.name === "equipment" || r.name === "quote" || r.name === "services" || r.name === "plans" || r.name === "fixedClients" || r.name === "fixedClient" || r.name === "freelas" || r.name === "demands") && !force) return;
     var html;
     if (r.name === "projects") html = viewProjects();
     else if (r.name === "costs") html = viewCosts();
+    else if (r.name === "variables") html = viewVariables();
     else if (r.name === "equipment") html = viewEquipment();
     else if (r.name === "quote") html = viewQuote();
     else if (r.name === "services") html = viewServices();

@@ -941,6 +941,33 @@
     if (p) switchPausedTo(p); else refresh();
   });
 
+  // Selects do Financeiro novo: tipo da variável, Pago/Pendente do custo
+  // no mês e percentuais do Método 4D.
+  document.addEventListener("change", function(e){
+    var t = e.target;
+    if (!t || !t.getAttribute) return;
+    if (t.getAttribute("data-var-type")) {
+      var cur = L.variableEntries().find(function(x){ return x.id === t.getAttribute("data-var-type"); });
+      if (cur) {
+        L.updateVariable(cur.id, { name: cur.name, value: cur.value, type: t.value, date: cur.date });
+        location.reload();
+      }
+    } else if (t.getAttribute("data-cost-status")) {
+      L.setCostMonth(t.getAttribute("data-cost-status"), t.getAttribute("data-month"), t.value);
+      location.reload();
+    } else if (t.getAttribute("data-method4d-pct")) {
+      var pctVal = Number(String(t.value || "").replace(",", "."));
+      if (!isFinite(pctVal) || pctVal < 0 || pctVal > 100) {
+        rtAlert("Use um percentual entre 0 e 100.");
+        location.reload();
+        return;
+      }
+      var patch = {}; patch[t.getAttribute("data-method4d-pct")] = pctVal;
+      L.setMethod4dPercents(patch);
+      location.reload();
+    }
+  });
+
   // Os registros importados são mesclados localmente.
   document.addEventListener("change", function(e){
     if (
@@ -976,8 +1003,7 @@
       location.hash.indexOf("/opcoes") >= 0 &&
       !document.getElementById("local-import")
     ) {
-      var cards = view.querySelectorAll(".card");
-      var target = cards[cards.length - 1];
+      var target = view.querySelector("#rt-config-geral") || view.querySelector(".card");
 
       if (target) {
         var row = document.createElement("div");
@@ -1378,8 +1404,10 @@
       var valueEl = document.getElementById("rt-cost-value");
       var periodEl = document.getElementById("rt-cost-period");
       var categoryEl = document.getElementById("rt-cost-category");
+      var dueEl = document.getElementById("rt-cost-dueday");
       var value = Number(String(valueEl.value || "").replace(/\./g, "").replace(",", "."));
-      var result2 = L.addCost(nameEl.value, value, periodEl.value, categoryEl ? categoryEl.value : "Outros");
+      var result2 = L.addCost(nameEl.value, value, periodEl.value, categoryEl ? categoryEl.value : "Outros",
+        dueEl && dueEl.value.trim() ? Number(dueEl.value) : null);
       if (!result2.ok) { rtAlert(result2.error || "Não foi possível adicionar o custo."); return; }
       location.reload();
     } else if (action === "app-update") {
@@ -1584,9 +1612,11 @@
         itemsE[ixE] = [nameV, ev2, elife];
         L.setMeta("user","me","equipment", JSON.stringify(itemsE));
       } else if (action === "cost-save") {
+        var dueEditEl = document.getElementById("rt-edit-dueday");
         var rC = L.updateCost(ed.id, nameV, money2("rt-edit-value"),
           (document.getElementById("rt-edit-period") || {}).value,
-          (document.getElementById("rt-edit-category") || {}).value);
+          (document.getElementById("rt-edit-category") || {}).value,
+          dueEditEl && dueEditEl.value.trim() ? Number(dueEditEl.value) : null);
         if (!rC.ok) { rtAlert(rC.error || "Não foi possível salvar o custo."); return; }
       } else {
         var rP = L.renameProject(ed.id, nameV);
@@ -1600,6 +1630,51 @@
     } else if (action === "delete-cost") {
       L.deleteCost(el.getAttribute("data-id"));
       location.reload();
+    } else if (action === "var-add" || action === "var-save" || action === "var-delete" ||
+               action === "withdrawal-add" || action === "withdrawal-save" || action === "withdrawal-delete") {
+      var gv2 = function(id){ var e = document.getElementById(id); return e ? e.value : ""; };
+      var gm2 = function(id){ return Number(String(gv2(id) || "").replace(/\./g, "").replace(",", ".")) || 0; };
+      if (action === "var-add") {
+        var rV = L.addVariable({ name: gv2("rt-var-name"), value: gm2("rt-var-value"),
+          type: gv2("rt-var-type"), date: gv2("rt-var-date") });
+        if (!rV.ok) { rtAlert(rV.error); return; }
+        location.reload();
+      } else if (action === "var-save") {
+        var edV = null; try { edV = JSON.parse(sessionStorage.getItem("rt.editing") || "null"); } catch(e) {}
+        if (!edV) { location.reload(); return; }
+        var rV2 = L.updateVariable(edV.id, { name: gv2("rt-edit-name"), value: gm2("rt-edit-value"),
+          type: gv2("rt-edit-type"), date: gv2("rt-edit-date") });
+        if (!rV2.ok) { rtAlert(rV2.error); return; }
+        if (window.__rtEdit) window.__rtEdit.set(null);
+        location.reload();
+      } else if (action === "var-delete") {
+        rtConfirm('Excluir o lançamento "' + (el.getAttribute("data-name") || "este lançamento") + '"? Isso não tem desfazer.', "Excluir")
+          .then(function(confirmed){
+            if (!confirmed) return;
+            L.deleteVariable(el.getAttribute("data-id"));
+            location.reload();
+          });
+      } else if (action === "withdrawal-add") {
+        var rW = L.addWithdrawal({ division: gv2("rt-wd-division"), amount: gm2("rt-wd-value"),
+          reason: gv2("rt-wd-reason"), date: gv2("rt-wd-date") });
+        if (!rW.ok) { rtAlert(rW.error); return; }
+        location.reload();
+      } else if (action === "withdrawal-save") {
+        var edW = null; try { edW = JSON.parse(sessionStorage.getItem("rt.editing") || "null"); } catch(e) {}
+        if (!edW) { location.reload(); return; }
+        var rW2 = L.updateWithdrawal(edW.id, { division: gv2("rt-edit-division"), amount: gm2("rt-edit-value"),
+          reason: gv2("rt-edit-name"), date: gv2("rt-edit-date") });
+        if (!rW2.ok) { rtAlert(rW2.error); return; }
+        if (window.__rtEdit) window.__rtEdit.set(null);
+        location.reload();
+      } else if (action === "withdrawal-delete") {
+        rtConfirm("Excluir esta retirada do Método 4D? O saldo da divisão volta. Isso não tem desfazer.", "Excluir")
+          .then(function(confirmed){
+            if (!confirmed) return;
+            L.deleteWithdrawal(el.getAttribute("data-id"));
+            location.reload();
+          });
+      }
     }
   }, true);
 
@@ -1763,9 +1838,9 @@
           step = 3; render();
         };
       } else {
-        panel.innerHTML = head("Quanto você quer faturar no mês?","Somando seus custos com o que você quer faturar, e dividindo pela sua meta de valor por hora, sai quantas horas você precisa trabalhar de fato.") +
+        panel.innerHTML = head("Quanto você quer faturar no mês?","Somando seus custos com o que você quer faturar, e dividindo pelo seu objetivo de valor por hora, sai quantas horas você precisa trabalhar de fato.") +
           field("Quanto quer faturar por mês (R$)","ob-revenue","Ex.: 8000") +
-          field("Meta de valor da sua hora (R$/h)","ob-goal","Ex.: 100") +
+          field("Objetivo de valor da sua hora (R$/h)","ob-goal","Ex.: 100") +
           '<div id="ob-result" style="margin-top:22px;padding:18px;border:1px solid #3f3f46;border-radius:12px;background:#09090b;font-size:14px;line-height:1.7"></div>' +
           foot(true,"Confirmar e começar");
         var revenueEl = document.getElementById("ob-revenue");
@@ -1789,7 +1864,7 @@
         document.getElementById("ob-next").onclick = function(){
           var c = calc();
           if (!(c.revenue > 0)) return error("Coloque quanto você quer faturar no mês.");
-          if (!(c.goal > 0)) return error("Coloque sua meta de valor por hora.");
+          if (!(c.goal > 0)) return error("Coloque seu objetivo de valor por hora.");
           L.setMeta("user","me","revenueGoal",c.revenue);
           L.setMeta("user","me","goal",c.goal);
           L.setMeta("user","me","hoursMonth",Math.round(c.hours));

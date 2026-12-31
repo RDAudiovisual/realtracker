@@ -717,7 +717,7 @@
   };
   var FIELD_TEXT = {
     rate: "Valor da hora",
-    goal: "Meta de valor da hora",
+    goal: "Objetivo de valor da hora",
     charged: "Valor cobrado",
     status: "Status do projeto",
     idleMinutes: "Tempo para pausar parado",
@@ -727,6 +727,9 @@
     own: "Sequência como vídeo próprio",
     fixedClients: "Clientes fixos",
     fixedClientEvents: "Entregas e alterações de clientes fixos",
+    method4dPercents: "Percentuais do Método 4D",
+    method4dLedger: "Banco do Método 4D",
+    variableEntries: "Lançamentos variáveis",
     ignore: "Não contar a sequência",
   };
 
@@ -843,7 +846,7 @@
     if (r.type === "meta") {
       if (SCOPES.indexOf(r.scope) === -1) out.push("scope");
       if (typeof r.key !== "string" || !r.key) out.push("key");
-      if (typeof r.field !== "string" || !/^[a-zA-Z]{1,40}$/.test(r.field)) out.push("field");
+      if (typeof r.field !== "string" || !/^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(r.field)) out.push("field");
       if (r.value === undefined) out.push("value");
     }
     if (r.type === "revert") {
@@ -893,7 +896,7 @@
         r.key.length > 0 &&
         r.key.length < 300 &&
         typeof r.field === "string" &&
-        /^[a-zA-Z]{1,40}$/.test(r.field)
+        /^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(r.field)
       );
     }
     if (r.type === "replace") {

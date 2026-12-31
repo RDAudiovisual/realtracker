@@ -216,17 +216,11 @@ h2 {
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border-soft);
 }
-/* Salvo / Desfazer: sempre no mesmo lugar, à esquerda da barra do topo */
-.savebar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
+/* Estado de salvamento: indicador em Configurações (decisão do Ruan, 2026-12-31) */
 .save-state {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-width: 112px;
   font-size: 13px;
   color: var(--muted-foreground);
 }
@@ -267,21 +261,6 @@ h2 {
   to {
     transform: rotate(360deg);
   }
-}
-.undo-btn {
-  gap: 7px;
-}
-.toast-act {
-  margin-left: 14px;
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 500;
-}
-.toast-act:hover {
-  text-decoration: underline;
 }
 
 .live {

@@ -39,8 +39,8 @@ function saveTimer() {
   var ACTIVITY_STAGE = { criacao: "montagem", ajuste: "revisao", reuniao: "organizacao" };
   function isClientKey(k) { return typeof k === "string" && k.indexOf("client:") === 0; }
   function metaLatest(field) {
-    var recs = records.filter(function(r){ return r.type === "meta" && r.scope === "user" && r.key === "me" && r.field === field; });
-    return recs.length ? recs[recs.length - 1].value : undefined;
+    // Pelo resolved: respeita Cmd+Z (revert) e a ordem por "at", igual à tela.
+    return M.getMeta(resolved(), "user", "me", field);
   }
   function parseJsonList(v) { try { var x = typeof v === "string" ? JSON.parse(v) : v; return Array.isArray(x) ? x : []; } catch(e) { return []; } }
   function fixedClients() { return parseJsonList(metaLatest("fixedClients")); }
@@ -56,6 +56,266 @@ function saveTimer() {
      Arquivar em vez de apagar preserva o histórico dos projetos. */
   function freelaClients() { return parseJsonList(metaLatest("freelaClients")); }
   function saveFreelaClients(list) { return setMetaRecord("freelaClients", JSON.stringify(list || [])); }
+  /* --- Método 4D + Variáveis (0.3.2.18) ----------------------------------
+     Persistência no modelo atual: listas JSON em meta user|me (vão no
+     backup pelos records, importação não duplica porque o record tem id,
+     Cmd+Z desfaz a última gravação da lista). Migração segura: campo
+     ausente = lista vazia/percentuais padrão, nada é inventado e nenhum
+     recebimento passado é dividido retroativamente — a entrada nasce só
+     no ato de marcar um projeto/cliente fixo como pago/recebido. */
+  var METHOD4D_DIVISIONS = ["das", "reserva", "lucro", "prolabore"];
+  var METHOD4D_DEFAULTS = { das: 5, reserva: 10, lucro: 20, prolabore: 65 };
+  function roundCents(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+  function todayKeyLocal() {
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function validDateKey(k) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(k || ""))) return false;
+    var p = String(k).split("-");
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return d.getFullYear() === Number(p[0]) && d.getMonth() === Number(p[1]) - 1 && d.getDate() === Number(p[2]);
+  }
+  function method4dPercents() {
+    var saved = {};
+    try { saved = JSON.parse(metaLatest("method4dPercents") || "{}") || {}; } catch (e) { saved = {}; }
+    var out = {};
+    METHOD4D_DIVISIONS.forEach(function (k) {
+      var v = Number(saved[k]);
+      out[k] = isFinite(v) && saved[k] != null && saved[k] !== "" ? Math.min(100, Math.max(0, v)) : METHOD4D_DEFAULTS[k];
+    });
+    return out;
+  }
+  function setMethod4dPercents(pcts) {
+    var cur = method4dPercents();
+    METHOD4D_DIVISIONS.forEach(function (k) {
+      if (pcts && pcts[k] != null) {
+        var v = Number(pcts[k]);
+        if (isFinite(v)) cur[k] = Math.min(100, Math.max(0, Math.round(v * 100) / 100));
+      }
+    });
+    setMetaRecord("method4dPercents", JSON.stringify(cur));
+    return cur;
+  }
+  function method4dSplits(amount, pcts) {
+    var splits = {}, sum = 0;
+    METHOD4D_DIVISIONS.forEach(function (k) {
+      splits[k] = roundCents(amount * (Number(pcts[k]) || 0) / 100);
+      sum += Number(pcts[k]) || 0;
+    });
+    // Soma 100%: o resíduo de centavos vai para o pró-labore, para a
+    // divisão fechar exatamente o valor recebido.
+    if (Math.abs(sum - 100) < 0.001) {
+      var total = METHOD4D_DIVISIONS.reduce(function (a, k) { return a + splits[k]; }, 0);
+      splits.prolabore = roundCents(splits.prolabore + (roundCents(amount) - roundCents(total)));
+    }
+    return splits;
+  }
+  function method4dLedger() {
+    return parseJsonList(metaLatest("method4dLedger")).filter(function (e) {
+      return e && e.id && (e.kind === "entrada" || e.kind === "retirada") && validDateKey(e.date);
+    });
+  }
+  function saveMethod4dLedger(list) { return setMetaRecord("method4dLedger", JSON.stringify(list || [])); }
+  function method4dBalances(ledger) {
+    var bal = { das: 0, reserva: 0, lucro: 0, prolabore: 0 };
+    (ledger || method4dLedger()).forEach(function (e) {
+      if (e.kind === "entrada" && e.splits) {
+        METHOD4D_DIVISIONS.forEach(function (k) { bal[k] = roundCents(bal[k] + (Number(e.splits[k]) || 0)); });
+      } else if (e.kind === "retirada" && bal[e.division] != null) {
+        bal[e.division] = roundCents(bal[e.division] - (Number(e.amount) || 0));
+      }
+    });
+    return bal;
+  }
+  function addWithdrawal(data) {
+    data = data || {};
+    var division = METHOD4D_DIVISIONS.indexOf(data.division) >= 0 ? data.division : null;
+    var amount = roundCents(data.amount);
+    var date = validDateKey(data.date) ? data.date : todayKeyLocal();
+    if (!division || !(amount > 0)) return { ok: false, error: "Escolha a divisão e informe o valor da retirada." };
+    var entry = { id: "m4d:" + M.uuid(), kind: "retirada", date: date, amount: amount,
+      division: division, reason: String(data.reason || "").trim(), createdAt: new Date().toISOString() };
+    var list = method4dLedger(); list.push(entry); saveMethod4dLedger(list);
+    return { ok: true, entry: entry };
+  }
+  function updateWithdrawal(id, data) {
+    data = data || {};
+    var list = method4dLedger();
+    var entry = list.find(function (e) { return e.id === id && e.kind === "retirada"; });
+    if (!entry) return { ok: false, error: "Retirada não encontrada." };
+    var division = METHOD4D_DIVISIONS.indexOf(data.division) >= 0 ? data.division : entry.division;
+    var amount = roundCents(data.amount);
+    if (!(amount > 0)) return { ok: false, error: "Informe o valor da retirada." };
+    entry.division = division; entry.amount = amount;
+    entry.reason = String(data.reason || "").trim();
+    if (validDateKey(data.date)) entry.date = data.date;
+    saveMethod4dLedger(list);
+    return { ok: true, entry: entry };
+  }
+  function deleteWithdrawal(id) {
+    var list = method4dLedger();
+    var next = list.filter(function (e) { return !(e.id === id && e.kind === "retirada"); });
+    if (next.length === list.length) return { ok: false, error: "Retirada não encontrada." };
+    saveMethod4dLedger(next);
+    return { ok: true };
+  }
+  /* Entrada automática: reconcilia o banco com o estado pago do projeto.
+     - Freela/avulso pago: divide o valor cobrado (dinheiro).
+     - Projeto de cliente fixo permuta: não divide. Misto: só a parte em
+       dinheiro (proporção dinheiro ÷ contrato sobre o cobrado).
+     - Cliente fixo sem valor cobrado no projeto: divide a parte em
+       dinheiro da mensalidade, uma vez por mês (source fixed-monthly).
+     - Desmarcar pago apaga a entrada daquele recebimento (estorno).
+     - Mudar cobrado/data com pago mantém os percentuais da entrada. */
+  function syncMethod4dProject(key) {
+    if (!key) return;
+    var paid = M.getMeta(resolved(), "project", key, "paid");
+    var paidAt = M.getMeta(resolved(), "project", key, "paidAt");
+    var charged = Number(M.getMeta(resolved(), "project", key, "charged")) || 0;
+    var project = projectList().find(function (p) { return p.key === key; }) || null;
+    var ledger = method4dLedger();
+    var mine = ledger.filter(function (e) { return e.kind === "entrada" && e.projectKey === key; });
+    var desired = null;
+    if (paid && project) {
+      var date = validDateKey(paidAt) ? paidAt : todayKeyLocal();
+      var client = project.clientKey
+        ? fixedClients().find(function (c) { return c.id === project.clientKey; }) || null : null;
+      if (client) {
+        var type = ["dinheiro", "permuta", "misto"].indexOf(client.paymentType) >= 0 ? client.paymentType : "dinheiro";
+        var cash = type === "permuta" ? 0 : Math.max(0, Number(client.monthlyValue) || 0);
+        var barter = type === "dinheiro" ? 0 : Math.max(0, Number(client.barterValue) || 0);
+        if (type !== "permuta") {
+          if (charged > 0) {
+            var share = type === "misto" ? (cash + barter > 0 ? cash / (cash + barter) : 0) : 1;
+            if (charged * share > 0) desired = { source: "project:" + key, amount: roundCents(charged * share), date: date, label: project.name };
+          } else if (cash > 0) {
+            desired = { source: "fixed-monthly:" + client.id + ":" + date.slice(0, 7), amount: roundCents(cash), date: date, label: client.name };
+          }
+        }
+      } else if (charged > 0) {
+        desired = { source: "project:" + key, amount: roundCents(charged), date: date, label: project.name };
+      }
+    }
+    var changed = false;
+    if (!desired) {
+      if (mine.length) {
+        // Mensalidade: se outro projeto do mesmo cliente continua pago no
+        // mesmo mês sem cobrado, a entrada passa para ele em vez de sumir.
+        mine.forEach(function (entry) {
+          var heir = null;
+          if (String(entry.source || "").indexOf("fixed-monthly:") === 0 && project && project.clientKey) {
+            heir = projectList().find(function (p) {
+              return p.key !== key && p.clientKey === project.clientKey &&
+                M.getMeta(resolved(), "project", p.key, "paid") &&
+                !(Number(M.getMeta(resolved(), "project", p.key, "charged")) > 0) &&
+                String(M.getMeta(resolved(), "project", p.key, "paidAt") || todayKeyLocal()).slice(0, 7) === entry.date.slice(0, 7);
+            }) || null;
+          }
+          if (heir) { entry.projectKey = heir.key; changed = true; }
+          else { entry.__drop = true; changed = true; }
+        });
+        ledger = ledger.filter(function (e) { return !e.__drop; });
+      }
+    } else {
+      var existing = ledger.find(function (e) { return e.kind === "entrada" && e.source === desired.source; }) || null;
+      // Troca de forma (cobrado <-> mensalidade): remove a entrada antiga do projeto.
+      ledger = ledger.filter(function (e) {
+        if (e.kind === "entrada" && e.projectKey === key && e.source !== desired.source) { changed = true; return false; }
+        return true;
+      });
+      if (existing && ledger.indexOf(existing) < 0) existing = null;
+      if (!existing) {
+        var pcts = method4dPercents();
+        ledger.push({ id: "m4d:" + M.uuid(), kind: "entrada", date: desired.date,
+          amount: desired.amount, splits: method4dSplits(desired.amount, pcts), percents: pcts,
+          source: desired.source, projectKey: key, label: desired.label,
+          createdAt: new Date().toISOString() });
+        changed = true;
+      } else if (existing.projectKey === key &&
+          (existing.amount !== desired.amount || existing.date !== desired.date || existing.label !== desired.label)) {
+        existing.amount = desired.amount; existing.date = desired.date; existing.label = desired.label;
+        existing.splits = method4dSplits(desired.amount, existing.percents || method4dPercents());
+        changed = true;
+      }
+      // Entrada da mensalidade já criada por outro projeto do mês: não duplica.
+    }
+    if (changed) saveMethod4dLedger(ledger);
+  }
+  function syncMethod4dFromRecords(list) {
+    var keys = {};
+    (list || []).forEach(function (r) {
+      if (r && r.type === "meta" && r.scope === "project" &&
+          (r.field === "paid" || r.field === "paidAt" || r.field === "charged")) keys[r.key] = true;
+      // Cmd+Z (revert) sobre pago/pago em/cobrado também reconcilia o banco.
+      if (r && r.type === "revert") {
+        (r.targets || []).forEach(function (id) {
+          var target = records.find(function (x) { return x.id === id; });
+          if (target && target.type === "meta" && target.scope === "project" &&
+              (target.field === "paid" || target.field === "paidAt" || target.field === "charged")) keys[target.key] = true;
+        });
+      }
+    });
+    Object.keys(keys).forEach(syncMethod4dProject);
+  }
+  /* Variáveis: receita sem vínculo com projeto e despesa avulsa.
+     Nunca entram na divisão do Método 4D. */
+  function variableEntries() {
+    return parseJsonList(metaLatest("variableEntries")).filter(function (e) {
+      return e && e.id && (e.type === "receita" || e.type === "despesa") && validDateKey(e.date);
+    });
+  }
+  function saveVariableEntries(list) { return setMetaRecord("variableEntries", JSON.stringify(list || [])); }
+  function cleanVariable(data, existing) {
+    data = data || {};
+    var name = String(data.name || "").trim();
+    var value = roundCents(data.value);
+    if (!name || !(value > 0)) return null;
+    return { id: existing ? existing.id : "var:" + M.uuid(), name: name, value: value,
+      type: data.type === "despesa" ? "despesa" : "receita",
+      date: validDateKey(data.date) ? data.date : (existing ? existing.date : todayKeyLocal()) };
+  }
+  function addVariable(data) {
+    var entry = cleanVariable(data, null);
+    if (!entry) return { ok: false, error: "Informe nome e valor do lançamento variável." };
+    var list = variableEntries(); list.push(entry); saveVariableEntries(list);
+    return { ok: true, entry: entry };
+  }
+  function updateVariable(id, data) {
+    var list = variableEntries();
+    var ix = list.findIndex(function (e) { return e.id === id; });
+    if (ix < 0) return { ok: false, error: "Lançamento não encontrado." };
+    var entry = cleanVariable(data, list[ix]);
+    if (!entry) return { ok: false, error: "Informe nome e valor do lançamento variável." };
+    list[ix] = entry; saveVariableEntries(list);
+    return { ok: true, entry: entry };
+  }
+  function deleteVariable(id) {
+    var list = variableEntries();
+    var next = list.filter(function (e) { return e.id !== id; });
+    if (next.length === list.length) return { ok: false, error: "Lançamento não encontrado." };
+    saveVariableEntries(next);
+    return { ok: true };
+  }
+  /* Custos Fixos (mesma aba Custos): vencimento + Pago/Pendente por mês
+     dentro do próprio custo. months["AAAA-MM"] = {status, value} com o
+     valor equivalente mensal congelado ao marcar pago, para editar o
+     cadastro não reescrever mês passado pago. Legado sem dueDay/months:
+     vencimento vazio, pendente, sem data inventada. */
+  function cleanDueDay(v) {
+    var n = Math.round(Number(v));
+    return isFinite(n) && n >= 1 && n <= 31 ? n : null;
+  }
+  function costMonthlyValue(cost) {
+    return roundCents(cost && cost.period === "year" ? (Number(cost.value) || 0) / 12 : Number(cost && cost.value) || 0);
+  }
+  function costMonthState(cost, ym) {
+    var m = cost && cost.months && typeof cost.months === "object" ? cost.months[ym] : null;
+    if (m && m.status === "pago") {
+      return { status: "pago", value: isFinite(Number(m.value)) ? roundCents(m.value) : costMonthlyValue(cost) };
+    }
+    return { status: "pendente", value: costMonthlyValue(cost) };
+  }
   var audioContext = null;
   function primeAudio() {
     try {
@@ -351,7 +611,9 @@ function saveTimer() {
         if (r.tz == null) r.tz = M.timeZone();
         return r;
       });
-      return result({saved:addRecords(incoming)});
+      var savedN = addRecords(incoming);
+      if (savedN) syncMethod4dFromRecords(incoming);
+      return result({saved:savedN});
     }
     if(path.indexOf("/api/time/live")===0 && method==="GET") return result(live());
     if(path.indexOf("/api/time/action")===0 && method==="POST") {
@@ -615,17 +877,17 @@ function saveTimer() {
       return costs.slice();
     },
 
-    addCost: function(name, value, period, category) {
+    addCost: function(name, value, period, category, dueDay) {
       name = String(name || "").trim();
       value = Number(value);
       if (!name || !(value > 0)) return {ok:false, error:"Informe nome e valor do custo."};
-      var cost = { id: "cost:" + M.uuid(), name: name, value: value, period: period === "year" ? "year" : "month", category: String(category || "Outros").trim() || "Outros" };
+      var cost = { id: "cost:" + M.uuid(), name: name, value: value, period: period === "year" ? "year" : "month", category: String(category || "Outros").trim() || "Outros", dueDay: cleanDueDay(dueDay), months: {} };
       costs.push(cost);
       if (DB.saveCosts) DB.saveCosts(costs);
       return {ok:true, cost: cost};
     },
 
-    updateCost: function(id, name, value, period, category) {
+    updateCost: function(id, name, value, period, category, dueDay) {
       name = String(name || "").trim();
       value = Number(value);
       if (!name || !(value > 0)) return {ok:false, error:"Informe nome e valor do custo."};
@@ -634,6 +896,8 @@ function saveTimer() {
       cost.name = name; cost.value = value;
       cost.period = period === "year" ? "year" : "month";
       cost.category = String(category || "Outros").trim() || "Outros";
+      if (dueDay !== undefined) cost.dueDay = cleanDueDay(dueDay);
+      if (!cost.months || typeof cost.months !== "object") cost.months = {};
       if (DB.saveCosts) DB.saveCosts(costs);
       return {ok:true, cost: cost};
     },
@@ -644,6 +908,37 @@ function saveTimer() {
       if (DB.saveCosts) DB.saveCosts(costs);
       return {ok: costs.length < before};
     },
+
+    setCostMonth: function(id, ym, status) {
+      var cost = costs.find(function(c){ return c.id === id; });
+      if (!cost) return {ok:false, error:"Custo não encontrado."};
+      if (!/^\d{4}-\d{2}$/.test(String(ym || ""))) return {ok:false, error:"Mês inválido."};
+      if (!cost.months || typeof cost.months !== "object") cost.months = {};
+      if (status === "pago") {
+        // Congela o equivalente mensal deste mês: editar o cadastro
+        // depois não reescreve mês passado pago.
+        cost.months[ym] = { status: "pago", value: costMonthlyValue(cost) };
+      } else {
+        cost.months[ym] = { status: "pendente" };
+      }
+      if (DB.saveCosts) DB.saveCosts(costs);
+      return {ok:true, cost: cost};
+    },
+    costMonthState: costMonthState,
+
+    /* Método 4D e Variáveis (0.3.2.18) */
+    method4dPercents: method4dPercents,
+    setMethod4dPercents: setMethod4dPercents,
+    method4dLedger: method4dLedger,
+    method4dBalances: method4dBalances,
+    method4dSplits: method4dSplits,
+    addWithdrawal: addWithdrawal,
+    updateWithdrawal: updateWithdrawal,
+    deleteWithdrawal: deleteWithdrawal,
+    variableEntries: variableEntries,
+    addVariable: addVariable,
+    updateVariable: updateVariable,
+    deleteVariable: deleteVariable,
 
     importRecords: function(list) {
       return addRecords(list);
@@ -660,7 +955,17 @@ function saveTimer() {
         if (p && p.key && p.name && !projects.some(function(x){ return x.key === p.key; })) projects.push(p);
       });
       (Array.isArray(data.costs) ? data.costs : []).forEach(function(c){
-        if (c && c.id && c.name && !costs.some(function(x){ return x.id === c.id; })) costs.push(c);
+        if (!c || !c.id || !c.name) return;
+        var existing = costs.find(function(x){ return x.id === c.id; });
+        if (!existing) { costs.push(c); return; }
+        // Mesmo custo: não duplica; só completa vencimento e meses que faltam.
+        if (existing.dueDay == null && c.dueDay != null) existing.dueDay = cleanDueDay(c.dueDay);
+        if (c.months && typeof c.months === "object") {
+          if (!existing.months || typeof existing.months !== "object") existing.months = {};
+          Object.keys(c.months).forEach(function(ym){
+            if (!existing.months[ym]) existing.months[ym] = c.months[ym];
+          });
+        }
       });
       DB.saveProjects(projects);
       if (DB.saveCosts) DB.saveCosts(costs);
@@ -676,11 +981,14 @@ function saveTimer() {
     },
 
     setMeta: function(scope, key, field, value) {
-      return addRecords([{
+      var rec = {
         v: M.SCHEMA, id: M.uuid(), type: "meta", at: new Date().toISOString(),
         device: "local-mac", user: "", tz: M.timeZone(),
         scope: scope, key: key, field: field, value: value
-      }]);
+      };
+      var n = addRecords([rec]);
+      if (n) syncMethod4dFromRecords([rec]);
+      return n;
     },
 
     askTone: askTone,
