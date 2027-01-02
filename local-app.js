@@ -7,13 +7,10 @@
   var stage = document.getElementById("rt-stage");
   var ACTIVITY_LABEL = { criacao: "Criação", ajuste: "Ajuste", reuniao: "Reunião" };
   var startBtn = document.getElementById("rt-start");
-  var stopBtn = document.getElementById("rt-stop");
   var newBtn = document.getElementById("rt-new");
   var renameBtn = document.getElementById("rt-rename");
   var completeBtn = document.getElementById("rt-complete");
-  var phaseEl = document.getElementById("rt-phase");
   var clockEl = document.getElementById("rt-clock");
-  var liveText = document.getElementById("live-text");
 
   // 0.3.2.2: seletores nativos estilizados, como no começo (simples e com busca/teclado).
   document.addEventListener("contextmenu", function(e){ e.preventDefault(); });
@@ -72,6 +69,19 @@
   }
   setStageOptions(false);
   function destination() { return destinationEl ? destinationEl.value : "project"; }
+  /* 0.3.2.20: "Nenhum projeto" é uma seleção de verdade, persistida.
+     Reabrir o app sem projeto continua sem projeto. */
+  function trTop(t){ return window.RTI18N ? RTI18N.translateText(t) : t; }
+  function persistedNone(){
+    try { if (L.meta("user","me","topSelection") === "__none") return true; } catch(e) {}
+    try { return localStorage.getItem("rt.topSelection") === "__none"; } catch(e) { return false; }
+  }
+  function persistSelection(v){
+    try { L.setMeta("user","me","topSelection", v || ""); } catch(e) {}
+    try { localStorage.setItem("rt.topSelection", v || ""); } catch(e) {}
+  }
+  var PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
+  var PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
   try {
     var savedDest = sessionStorage.getItem("rt.destination");
     if (destinationEl && (savedDest === "client" || savedDest === "project")) destinationEl.value = savedDest;
@@ -692,6 +702,8 @@
     if (sig !== optionsSig) {
       optionsSig = sig;
       project.innerHTML = "";
+      var noneOpt=document.createElement("option"); noneOpt.value="__none";
+      noneOpt.textContent=trTop("Nenhum projeto"); project.appendChild(noneOpt);
       var gP = document.createElement("optgroup"); gP.label = window.RTI18N ? RTI18N.translateText("Projetos avulsos") : "Projetos avulsos";
       if (!ps.length) { var e1=document.createElement("option"); e1.value=""; e1.textContent=window.RTI18N?RTI18N.translateText("Escolha projeto"):"Escolha projeto"; gP.appendChild(e1); }
       ps.forEach(function(p){ var o=document.createElement("option"); o.value=p.key; o.textContent=p.name+(p.status==="completed"?" · concluído":""); gP.appendChild(o); });
@@ -706,6 +718,7 @@
         var cur=document.createElement("option"); cur.value=timer.project.key; cur.textContent=timer.project.name; gP.insertBefore(cur,gP.firstChild);
       }
       if (keep && Array.prototype.some.call(project.options, function(o){ return o.value === keep; })) project.value = keep;
+      else if (!timer.active && persistedNone()) project.value = "__none";
       else if (destination()==="client" && clients.length) project.value = "client:"+clients[0].id;
     }
     if (timer.active && timer.project) {
@@ -725,30 +738,23 @@
     if (lockNote) lockNote.hidden = !running;
     stage.disabled = false;
     var selectedCompleted = selectedProject && selectedProject.status === "completed";
-    startBtn.disabled = (timer.active && !timer.paused) || !!selectedCompleted;
-    startBtn.title = timer.active && timer.paused ? "Play — continuar" : selectedCompleted ? "Projeto concluído" : "Play";
-    var pauseBtn = document.getElementById("live-pause");
-    pauseBtn.disabled = !timer.active || timer.paused;
-    stopBtn.disabled = !timer.active;
-    renameBtn.disabled = mode === "client" ? !project.value : !selectedProject;
-    completeBtn.disabled = mode === "client" || !selectedProject ||
+    var noProject = !timer.active && project.value === "__none";
+    stage.hidden = noProject;
+    /* Play/pause num botão só (0.3.2.20): rodando mostra pause, senão play. */
+    startBtn.innerHTML = running ? PAUSE_SVG : PLAY_SVG;
+    startBtn.disabled = noProject || !!selectedCompleted;
+    startBtn.title = running ? "Pause" : timer.active && timer.paused ? trTop("Play — continuar") : selectedCompleted ? trTop("Projeto concluído") : "Play";
+    startBtn.setAttribute("aria-label", startBtn.title);
+    renameBtn.disabled = noProject || (mode === "client" ? !project.value : !selectedProject);
+    completeBtn.disabled = noProject || mode === "client" || !selectedProject ||
       selectedCompleted ||
       (timer.active && timer.project &&
        timer.project.key === selectedProject.key);
     var mins = Math.max(0, Math.ceil(timer.remainingMs / 1000));
-    clockEl.textContent = timer.activityType === "reuniao" && mins >= 3600
-      ? M.fmtClock(mins) : M.fmtClock(mins).slice(3);
-    phaseEl.textContent = !timer.active
-      ? "Pronto"
-      : timer.paused
-        ? "Pausado"
-        : timer.activityType === "reuniao"
-          ? "Reunião"
-          : timer.phase === "break"
-            ? "Pausa"
-            : timer.activityType ? ACTIVITY_LABEL[timer.activityType] : "Trabalho";
-    phaseEl.className =
-      "rt-phase" + (timer.phase === "break" && !timer.paused ? " is-break" : "");
+    clockEl.textContent = noProject ? "00:00"
+      : timer.activityType === "reuniao" && mins >= 3600
+        ? M.fmtClock(mins) : M.fmtClock(mins).slice(3);
+    clockEl.classList.toggle("is-dim", noProject);
     var todayEl = document.getElementById("rt-today-actual");
     if (todayEl) {
       var startDay = new Date(); startDay.setHours(0,0,0,0);
@@ -776,26 +782,12 @@
         stageTotalEl.textContent = M.fmtHM(baseTotal + Math.max(0, elapsedMs - baseElapsed) / 1000);
       }
     }
-    if (timer.active) {
-      var meetingLong = timer.activityType === "reuniao" && !timer.paused &&
-        timer.createdAt && Date.now() - timer.createdAt > 2 * 3600000;
-      liveText.textContent =
-        (timer.phase === "break" && timer.activityType !== "reuniao"
-          ? "Pausa · "
-          : timer.paused
-            ? "Pausado · "
-            : timer.activityType
-              ? ACTIVITY_LABEL[timer.activityType] + " · "
-              : "Trabalhando · ") + timer.project.name +
-        (meetingLong ? " · ainda em reunião?" : "");
-    } else if (live.status === "noproject") {
-      liveText.textContent = "Timer parado";
-    }
   }
 
   startBtn.addEventListener("click", function(){
     var t0 = L.live().localTimer;
-    if (t0.active && t0.paused) { L.pause(); refresh(); return; }
+    if (t0.active) { L.pause(); refresh(); return; }
+    if (project.value === "__none") { refresh(); return; }
     if (String(project.value).indexOf("client:") === 0) {
       var cid = project.value.indexOf("client:") === 0 ? project.value.slice(7) : "";
       var client = L.fixedClients().find(function(c){ return c.id === cid; });
@@ -889,21 +881,7 @@
     });
   });
 
-  stopBtn.addEventListener("click", function(){
-    var timer = L.live().localTimer;
-    var what = timer.clientKey ? "deste cliente fixo" : "deste projeto";
-    rtConfirm(
-      "Encerrar o timer " + what + "? O tempo de trabalho até agora será salvo.",
-      "Encerrar"
-    ).then(function(confirmed){
-      if (!confirmed) return;
-      var result = L.stop();
-      refresh();
-      if (result && result.stopped) askAfterStop(result.stopped);
-    });
-  });
 
-  document.getElementById("live-pause").addEventListener("click", function(){ setTimeout(refresh, 30); });
   stage.addEventListener("change", function(){
     L.changeStage(stage.value);
     refresh();
@@ -922,6 +900,20 @@
     try { sessionStorage.setItem("rt.destination", destinationEl.value); } catch(e) {}
     var t = L.live().localTimer;
     var paused = t.active && t.paused;
+    if (project.value === "__none") {
+      persistSelection("__none");
+      if (paused) {
+        /* Desselecionar pausado encerra a sessão: o segmento já fechou no
+           pause, o tempo fica no projeto e o cartão some da Visão geral. */
+        var stoppedRes = L.stop();
+        optionsSig = null;
+        refresh();
+        if (stoppedRes && stoppedRes.stopped) askAfterStop(stoppedRes.stopped);
+        if (location.hash === "#/" || location.hash === "") location.reload();
+      } else refresh();
+      return;
+    }
+    persistSelection(project.value);
     if (project.value === "__noclient") { location.hash = "#/clientes-fixos"; refresh(); return; }
     if (project.value === "__new") {
       if (paused) addProject(function(created){ switchPausedTo(created); });

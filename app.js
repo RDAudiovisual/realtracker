@@ -368,16 +368,6 @@
     document.getElementById("live-dot").className = "dot" + (running ? " is-running" : live.status === "paused" ? " is-warn" : "");
   }
 
-  document.getElementById("live-pause").addEventListener("click", function () {
-    api("/api/time/action", { method: "POST", body: { action: "pause" } })
-      .then(function (live) {
-        S.live = live;
-        renderLive();
-      })
-      .catch(function () {
-        toast("O painel não respondeu.", true);
-      });
-  });
 
   /* --- rotas ------------------------------------------------------------------- */
 
@@ -587,12 +577,10 @@
     var stageName = t.clientKey && t.activityType
       ? (ACTIVITY_LABEL[t.activityType] || stageLabel(t.stage))
       : stageLabel(t.stage);
-    var status = t.paused ? "Pausado" : t.phase === "break" ? "Pausa do ciclo" : "Rodando";
     var elapsedSec = Math.floor((Number(t.stageElapsedMs) || 0) / 1000);
     return '<div class="card rt-stage-card" id="rt-stage-card">' +
       '<div class="rt-stage-head"><div class="rt-stage-title"><span class="rt-stage-kicker">Projeto sendo calculado</span>' +
-      '<strong>' + esc(t.project.name) + '</strong></div>' +
-      '<span class="pill ' + (t.paused ? "" : "is-live") + '">' + status + "</span></div>" +
+      '<strong>' + esc(t.project.name) + '</strong></div></div>' +
       '<div class="rt-stage-grid">' +
       '<div class="rt-stage-cell"><span class="rt-stage-kicker">Etapa atual</span><span class="rt-stage-value">' + esc(stageName) + "</span></div>" +
       '<div class="rt-stage-cell"><span class="rt-stage-kicker">Cronômetro da etapa</span>' +
@@ -601,7 +589,7 @@
       '<span class="rt-stage-total" id="rt-stage-total" data-total-seconds="' + bd.total + '" data-elapsed-ms="' + (Number(t.stageElapsedMs) || 0) + '">' + M.fmtHM(bd.total) + "</span></div>" +
       "</div>" +
       '<div class="rt-stage-breakdown"><span class="rt-stage-kicker">Tempo por etapa</span>' +
-      stageBreakdownHtml(bd, t.stage) + "</div></div>";
+      stageBreakdownHtml(bd, t.paused ? null : t.stage) + "</div></div>";
   }
   function viewOverview() {
     var d = data();
@@ -2841,7 +2829,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="theme-light">Claro</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="theme-dark">Escuro</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="theme-auto">Automático</button></div>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.19. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.20. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Salvamento</div><div class="opt-sub">Estado da gravação dos seus registros neste Mac. Para desfazer a última alteração, use Cmd+Z.</div></div><span id="save-state" class="save-state ' + SAVE_MAP[saveState][1] + '">' + SAVE_MAP[saveState][0] + '</span></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +

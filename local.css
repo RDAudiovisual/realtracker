@@ -304,3 +304,7 @@ body.rt-side-collapsed .side-toggle svg{transform:none}
 .rt-sum-ok{color:var(--foreground);font-weight:700;white-space:nowrap}
 .rt-sum-bad{color:var(--primary);font-weight:700;white-space:nowrap}
 .opt .money.rt-pct{width:130px;flex:none}
+
+/* 0.3.2.20 barra limpa */
+#rt-clock.is-dim{color:var(--subtle,#666);}
+.rt-stage[hidden]{display:none;}
