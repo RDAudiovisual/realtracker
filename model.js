@@ -719,6 +719,7 @@
     rate: "Valor da hora",
     goal: "Objetivo de valor da hora",
     charged: "Valor cobrado",
+    nonBillable: "Projeto não cobrável",
     status: "Status do projeto",
     idleMinutes: "Tempo para pausar parado",
     countOutside: "Contar fora do Premiere",

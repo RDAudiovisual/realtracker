@@ -24,6 +24,8 @@
     range: null, // datas escolhidas: { from: "AAAA-MM-DD", to: "AAAA-MM-DD" }
     sel: null,
     armed: null,
+    ovAddValue: null, // projeto com o campo de valor aberto no aviso da Visão geral
+    ovFocusPending: false,
     lastRender: 0,
   };
 
@@ -612,8 +614,25 @@
     var sum = M.summarize(d.segments, { from: r.from, to: r.to });
     var st = d.state;
 
+    // Título da tela é a pergunta que ela responde primeiro: quanto a hora
+    // saiu no período escolhido (mês pelo nome; os outros períodos pelo nome deles).
+    var title;
+    if (S.period === "month") {
+      var mmT = currentMonth();
+      var monthName = fmtMonthName.format(new Date(mmT.y, mmT.m, 1));
+      if (mmT.y !== new Date().getFullYear())
+        monthName += (window.RTI18N && RTI18N.lang() === "en" ? " " : " de ") + mmT.y;
+      title = ovT("ovHourMonth", { month: monthName });
+    } else if (S.period === "7d") title = ovT("ovHour7d");
+    else if (S.period === "year") title = ovT("ovHourYear");
+    else if (S.period === "custom" && S.range && S.range.from && S.range.to)
+      title = ovT("ovHourCustom", {
+        from: fmtShortDay.format(new Date(M.dayFromKey(S.range.from))),
+        to: fmtShortDay.format(new Date(M.dayFromKey(S.range.to))),
+      });
+    else title = ovT("ovHourAll");
     var head =
-      '<div class="head"><h1>Seu tempo</h1><span class="spacer"></span>' + periodFilter() + "</div>";
+      '<div class="head"><h1>' + esc(title) + '</h1><span class="spacer"></span>' + periodFilter() + "</div>";
 
     var daysWorked = Object.keys(sum.byDay).filter(function (k) {
       return sum.byDay[k] >= 60;
@@ -680,6 +699,7 @@
         return (
           '<tr class="is-link" data-action="go" data-href="#/projeto/' + attr(encodeURIComponent(pk)) + '"><td class="name">' + esc(projectName(d, pk)) +
           (isLive ? ' <span class="pill is-live">agora</span>' : status === "entregue" ? ' <span class="pill">Entregue</span>' : "") +
+          (isNonBillable(st, pk) && pm.charged == null ? ' <span class="pill">' + esc(ovT("ovNonBillableLabel")) + "</span>" : "") +
           '</td><td class="muted">' + fmtShortDay.format(new Date(bp.last)) + '</td><td class="strip-cell">' + stack(bp.byStage, true) +
           '</td><td class="num">' + M.fmtHM(bp.total) + '</td><td class="num muted">' + (pm.charged != null ? M.fmtMoney(pm.charged) : "—") +
           '</td><td class="num ' + hourCls + '">' + (pm.perHour != null ? M.fmtMoney(pm.perHour) + "/h" : "—") + "</td></tr>"
@@ -691,51 +711,115 @@
       (rows || '<tr><td colspan="6" class="muted table-empty">' + esc(emptyText) + "</td></tr>") +
       "</tbody></table></div>";
 
-    // A informação mais importante da tela vem logo depois dos cards; o resto é detalhe.
-    return head + stageTimerCard(d) + kpis + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + cards + stages + projects;
+    // A hora no topo (0.3.2.19): cronômetro da etapa quando há projeto sendo
+    // calculado, depois o valor da hora com a decomposição e o aviso de
+    // projeto sem valor cobrado. KPIs, semana/calendário, etapas e projetos
+    // continuam os mesmos, na mesma ordem de antes.
+    return head + stageTimerCard(d) + moneySection(d, st, sum, allSum, projectKeys, r, empty ? emptyText : null) + kpis + cards + stages + projects;
   }
 
-  // Dinheiro em uma imagem: o número grande (quanto a hora saiu) e uma régua de R$/h com o objetivo,
-  // o valor da hora das Opções, cada projeto como um ponto e você (a média). Quase sem texto.
-  // O tempo usado é o total de cada projeto, porque o valor cobrado paga o projeto inteiro.
+  // Textos da Visão geral nova nascem por chave (PT/EN/ES completos, sem
+  // depender do dicionário de texto estático). Sem RTI18N, cai no PT da chave.
+  var OV_PT = {
+    ovHourMonth: "Sua hora em {month}", ovHour7d: "Sua hora nos últimos 7 dias",
+    ovHourYear: "Sua hora neste ano", ovHourAll: "Sua hora desde o início",
+    ovHourCustom: "Sua hora de {from} a {to}",
+    ovChargedIn: "{money} cobrados em {time} de projetos com valor",
+    ovNoValued: "Nenhum projeto com valor cobrado neste período.",
+    ovYou: "Você: {money}/h", ovYourValue: "Seu valor: {money}/h", ovGoal: "Objetivo: {money}/h",
+    ovExplain: "Seu valor é o custo da tua hora. Abaixo dele, o projeto paga menos do que você custa.",
+    ovDecompMonth: "Para onde foram as {time} do mês",
+    ovDecompPeriod: "Para onde foram as {time} do período",
+    ovDecompWith: "{time} com valor cobrado (entram na conta da hora)",
+    ovDecompWithout: "{time} sem valor cobrado (fora da conta)",
+    ovDecompRest: "{time} de outros registros",
+    ovRestFixed: "{time} de cliente fixo",
+    ovRestNonBillable: "{time} não cobrável",
+    ovRestSmall: "{time} de registros menores que 1min ou sem projeto",
+    ovIdleNote: "Tempo parado no período: {time}. Não entra no tempo total acima.",
+    ovAlertTitle: "{time} sem valor cobrado",
+    ovAlertSub: "Fora da conta da sua hora até você adicionar o valor ou marcar como não cobrável.",
+    ovAddValue: "Adicionar valor", ovNotBillable: "Não é cobrável",
+    ovSaveValue: "Salvar valor", ovCancel: "Cancelar",
+    ovValuePlaceholder: "Valor em R$", ovValueAria: "Valor cobrado",
+    ovBillableAgain: "Voltar a cobrar", ovNonBillableLabel: "Não cobrável",
+    ovToastValueSaved: "Valor salvo",
+    ovToastNonBillable: "Marcado como não cobrável",
+    ovToastBillableAgain: "Voltou a ser cobrável",
+    ovToastBadValue: "Informe um valor maior que zero.",
+  };
+  function ovT(key, vars) {
+    if (window.RTI18N && RTI18N.t(key, vars) !== key) return RTI18N.t(key, vars);
+    var s = OV_PT[key] || key;
+    if (vars) Object.keys(vars).forEach(function (k) { s = s.split("{" + k + "}").join(String(vars[k])); });
+    return s;
+  }
+
+  // "Não é cobrável" é marcação do projeto (meta project|<key>|nonBillable):
+  // persiste, vai no backup pelos records e o Cmd+Z desfaz, como o valor cobrado.
+  function isNonBillable(st, pk) {
+    var v = M.getMeta(st, "project", pk, "nonBillable");
+    return v === "1" || v === true;
+  }
+
+  // Valor da hora no topo (0.3.2.19, ilustração aprovada em 2027-01-01):
+  // número grande, régua com três marcadores (você / seu valor / objetivo),
+  // diferença pro objetivo, explicação do "seu valor" embaixo da régua,
+  // decomposição do tempo do período fechando com o tempo total e, logo
+  // abaixo do cartão, o aviso acionável de projeto sem valor cobrado.
+  // "Seu valor" é o custo da hora calculado em Custos (computedRate).
+  // O tempo usado é o do período; o valor cobrado entra proporcional às
+  // horas do projeto no período (o valor paga o projeto inteiro).
   function moneySection(d, st, sum, allSum, projectKeys, r, emptyText) {
     var rate = computedRate();
     var goal = goalValue();
-    var withValue = [];
-    var missing = [];
     var linkedKeys = {};
     (window.TTLocal ? window.TTLocal.projects() : []).forEach(function (pp) { if (pp.clientKey) linkedKeys[pp.key] = true; });
-    projectKeys.forEach(function (pk) {
-      if (linkedKeys[pk]) return; // projeto de cliente fixo: dinheiro é a mensalidade, não o cobrado
-      // O valor cobrado paga o projeto inteiro: no período, entra a parte proporcional às horas dele ali.
-      var c = M.chargedOf(st, pk);
-      var total = allSum.byProject[pk] ? allSum.byProject[pk].total : 0;
-      var inPeriod = sum.byProject[pk] ? sum.byProject[pk].total : 0;
-      if (c != null && total > 0 && inPeriod > 0) {
-        withValue.push({ pk: pk, charged: (c * inPeriod) / total, seconds: inPeriod, perHour: c / (total / 3600) });
-      } else if (c == null) {
-        missing.push(pk);
+
+    // Decomposição: cada segundo do período cai em uma parte só, e as três
+    // somam o tempo total. "Outros registros" é o que o modelo realmente
+    // guarda fora da conta: cliente fixo (mensalidade, não valor cobrado),
+    // projeto marcado não cobrável e registro menor que 1min ou sem projeto.
+    // Tempo parado (idle) não entra no tempo total: aparece à parte, nomeado.
+    var withValue = [];
+    var missing = [];
+    var nonBillableList = [];
+    var secWith = 0, secMissing = 0, secFixed = 0, secNonBillable = 0, secSmall = 0;
+    Object.keys(sum.byProject).forEach(function (pk) {
+      var inPeriod = sum.byProject[pk].total;
+      if (!(inPeriod > 0)) return;
+      if (pk.indexOf("client:") === 0 || linkedKeys[pk]) { secFixed += inPeriod; return; }
+      var c = pk ? M.chargedOf(st, pk) : null;
+      if (pk && c != null && inPeriod >= 60) {
+        var total = allSum.byProject[pk] ? allSum.byProject[pk].total : inPeriod;
+        withValue.push({ pk: pk, charged: total > 0 ? (c * inPeriod) / total : c, seconds: inPeriod });
+        secWith += inPeriod;
+      } else if (pk && c == null && !isNonBillable(st, pk) && inPeriod >= 60) {
+        missing.push({ pk: pk, seconds: inPeriod });
+        secMissing += inPeriod;
+      } else if (pk && c == null && isNonBillable(st, pk) && inPeriod >= 60) {
+        nonBillableList.push({ pk: pk, seconds: inPeriod });
+        secNonBillable += inPeriod;
+      } else {
+        secSmall += inPeriod;
       }
     });
-    var link = function (pk) {
-      return '<a href="#/projeto/' + attr(encodeURIComponent(pk)) + '">' + esc(projectName(d, pk)) + "</a>";
-    };
-    var html = '<div class="card accent"><h2>Quanto a sua hora está valendo de verdade ' + esc(r.label) + "</h2>";
+    missing.sort(function (a, b) { return b.seconds - a.seconds; });
+    nonBillableList.sort(function (a, b) { return b.seconds - a.seconds; });
+    var secRest = secFixed + secNonBillable + secSmall;
 
     var charged = 0;
-    var seconds = 0;
-    withValue.forEach(function (p) {
-      charged += p.charged;
-      seconds += p.seconds;
-    });
-    var real = withValue.length ? charged / (seconds / 3600) : null;
+    withValue.forEach(function (p) { charged += p.charged; });
+    var real = withValue.length && secWith > 0 ? charged / (secWith / 3600) : null;
     var tone = real == null || !goal ? "" : real >= goal ? "is-ok" : "is-bad";
 
-    // Lado esquerdo: o número.
+    var html = '<div class="card accent ov-hour-card">';
+
+    // Lado esquerdo: o número e a diferença pro objetivo.
     var left = '<div class="hour-big">';
     if (real != null) {
       left += '<div class="hour-num ' + tone + '">' + M.fmtMoney(real) + "<small>/h</small></div>";
-      left += '<div class="hour-sub">' + M.fmtMoney(charged) + " em " + M.fmtHM(seconds) + "</div>";
+      left += '<div class="hour-sub">' + esc(ovT("ovChargedIn", { money: M.fmtMoney(charged), time: M.fmtHM(secWith) })) + "</div>";
       if (goal) {
         var diff = Math.abs(real - goal);
         left +=
@@ -744,60 +828,133 @@
         left += '<span class="hour-badge is-ghost">&nbsp;</span>';
       }
     } else {
-      left += '<div class="hour-num muted">R$ —<small>/h</small></div><div class="hour-sub">' + esc(emptyText || "Coloque quanto cobrou em cada projeto") + "</div>";
+      left += '<div class="hour-num muted">R$ —<small>/h</small></div><div class="hour-sub">' +
+        esc(emptyText || ovT("ovNoValued")) + "</div>";
       left += '<span class="hour-badge is-ghost">&nbsp;</span>';
     }
     left += "</div>";
 
-    // Lado direito: a régua.
+    // Lado direito: a régua com os três marcadores e a explicação embaixo.
     var values = [];
     if (real != null) values.push(real);
     if (goal) values.push(goal);
     if (rate != null) values.push(rate);
-    withValue.forEach(function (p) {
-      values.push(p.perHour);
-    });
     var right = "";
     if (values.length) {
       var top = Math.max.apply(null, values) * 1.18;
       var step = top > 400 ? 100 : 50;
       var max = Math.max(step, Math.ceil(top / step) * step);
-      var pos = function (v) {
-        return Math.max(0, Math.min(100, (v / max) * 100)).toFixed(2) + "%";
-      };
+      var posNum = function (v) { return Math.max(0, Math.min(100, (v / max) * 100)); };
+      var pos = function (v) { return posNum(v).toFixed(2) + "%"; };
+      var markers = [];
+      if (real != null) markers.push({ id: "you", value: real, label: ovT("ovYou", { money: M.fmtMoney(real) }) });
+      if (rate != null) markers.push({ id: "rate", value: rate, label: ovT("ovYourValue", { money: M.fmtMoney(rate) }) });
+      if (goal) markers.push({ id: "goal", value: goal, label: ovT("ovGoal", { money: M.fmtMoney(goal) }) });
       var track = '<div class="ruler-track">';
-      if (goal) {
-        track += '<span class="zone zone-low" style="width:' + pos(goal) + '"></span>';
-        track += '<span class="zone zone-high" style="left:' + pos(goal) + '"></span>';
-      }
-      withValue.forEach(function (p) {
-        track +=
-          '<span class="pdot" style="left:' + pos(p.perHour) + '" title="' + attr(projectName(d, p.pk) + " · " + M.fmtMoney(p.perHour) + "/h") + '"></span>';
+      if (real != null) track += '<span class="ruler-fill" style="width:' + pos(real) + '"></span>';
+      markers.forEach(function (mk) {
+        track += '<span class="ruler-tick is-' + mk.id + '" data-marker="' + mk.id + '" style="left:' + pos(mk.value) + '"></span>';
       });
-      if (real != null) track += '<span class="you ' + tone + '" style="left:' + pos(real) + '"><b>você</b></span>';
       track += "</div>";
-      // Marcas do objetivo e do valor da hora (rótulos em cima; se ficarem colados, o do valor vai para baixo).
-      var marks = "";
-      var close = goal && rate != null && Math.abs(goal - rate) / max < 0.16;
-      if (goal) marks += '<span class="mark mark-up" style="left:' + pos(goal) + '"><i></i>objetivo ' + M.fmtMoney(goal) + "</span>";
-      if (rate != null) marks += '<span class="mark ' + (close ? "mark-down" : "mark-up") + '" style="left:' + pos(rate) + '"><i></i>seu valor ' + M.fmtMoney(rate) + "</span>";
-      right =
-        '<div class="ruler"><div class="ruler-body">' + track + marks + '</div><div class="ruler-axis"><span>R$ 0</span><span>' + M.fmtMoney(max) + "/h</span></div>" +
-        '<div class="ruler-legend' + (withValue.length > 1 ? "" : " is-ghost") + '"><span class="pdot-key"></span>cada projeto (passe o mouse)</div>' +
-        "</div>";
+      // Rótulos embaixo da régua, na posição do marcador; se dois ficarem
+      // perto demais, o da direita desce uma linha em vez de cavalgar.
+      var sorted = markers.slice().sort(function (a, b) { return a.value - b.value; });
+      var rowOf = {}, lastRow0 = -100, rows = 1;
+      sorted.forEach(function (mk) {
+        var p = posNum(mk.value);
+        if (p - lastRow0 < 16) { rowOf[mk.id] = 1; rows = 2; }
+        else { rowOf[mk.id] = 0; lastRow0 = p; }
+      });
+      var labels = '<div class="ruler-labels" style="height:' + rows * 20 + 'px">' +
+        markers.map(function (mk) {
+          var lp = Math.max(8, Math.min(92, posNum(mk.value)));
+          return '<span class="ruler-label is-' + mk.id + '" data-marker-label="' + mk.id +
+            '" style="left:' + lp.toFixed(2) + "%;top:" + rowOf[mk.id] * 20 + 'px">' + esc(mk.label) + "</span>";
+        }).join("") + "</div>";
+      right = '<div class="ruler"><div class="ruler-body">' + track + labels + "</div></div>";
     } else {
       right = '<div class="ruler ruler-empty">Preencha seus custos e defina seu objetivo em <a href="#/opcoes">Custos</a></div>';
     }
+    right += '<p class="hour-explain">' + esc(ovT("ovExplain")) + "</p>";
 
-    html += '<div class="hour">' + left + right + "</div>";
+    html += '<div class="hour">' + left + '<div class="ov-ruler-col">' + right + "</div></div>";
+
+    // Decomposição do tempo do período, fechando com o tempo total.
+    if (sum.total >= 60) {
+      var pct = function (sec) { return sum.total > 0 ? ((sec / sum.total) * 100).toFixed(2) + "%" : "0%"; };
+      var restParts = [];
+      if (secFixed > 0) restParts.push(ovT("ovRestFixed", { time: M.fmtHM(secFixed) }));
+      if (secNonBillable > 0) restParts.push(ovT("ovRestNonBillable", { time: M.fmtHM(secNonBillable) }));
+      if (secSmall > 0) restParts.push(ovT("ovRestSmall", { time: M.fmtHM(secSmall) }));
+      html += '<div class="ov-decomp" data-ov-decomp data-total="' + Math.round(sum.total) +
+        '" data-with="' + Math.round(secWith) + '" data-without="' + Math.round(secMissing) +
+        '" data-rest="' + Math.round(secRest) + '">' +
+        "<h3>" + esc(ovT(S.period === "month" ? "ovDecompMonth" : "ovDecompPeriod", { time: M.fmtHM(sum.total) })) + "</h3>" +
+        '<div class="ov-decomp-bar">' +
+        (secWith > 0 ? '<span class="seg-with" style="width:' + pct(secWith) + '"></span>' : "") +
+        (secMissing > 0 ? '<span class="seg-without" style="width:' + pct(secMissing) + '"></span>' : "") +
+        (secRest > 0 ? '<span class="seg-rest" style="width:' + pct(secRest) + '"></span>' : "") +
+        "</div>" +
+        '<div class="ov-decomp-legend">' +
+        (secWith > 0 ? '<span><i class="ov-dot seg-with"></i>' + esc(ovT("ovDecompWith", { time: M.fmtHM(secWith) })) + "</span>" : "") +
+        (secMissing > 0 ? '<span><i class="ov-dot seg-without"></i>' + esc(ovT("ovDecompWithout", { time: M.fmtHM(secMissing) })) + "</span>" : "") +
+        (secRest > 0 ? '<span><i class="ov-dot seg-rest"></i>' + esc(ovT("ovDecompRest", { time: M.fmtHM(secRest) })) +
+          (restParts.length ? " (" + esc(restParts.join("; ")) + ")" : "") + "</span>" : "") +
+        "</div>";
+      var idleSec = 0;
+      (d.idles || []).forEach(function (s) {
+        var a = Math.max(s.s0, r.from == null ? -Infinity : r.from);
+        var b = Math.min(s.s1, r.to == null ? Infinity : r.to);
+        if (b > a) idleSec += (b - a) / 1000;
+      });
+      if (idleSec >= 60)
+        html += '<p class="ov-idle-note">' + esc(ovT("ovIdleNote", { time: M.fmtHM(idleSec) })) + "</p>";
+      // Reversão do não cobrável no mesmo lugar onde ele aparece na conta.
+      nonBillableList.forEach(function (p) {
+        html += '<div class="ov-nonbill-row"><span>' + esc(ovT("ovNonBillableLabel")) + ": " +
+          '<a href="#/projeto/' + attr(encodeURIComponent(p.pk)) + '">' + esc(projectName(d, p.pk)) + "</a> · " +
+          M.fmtHM(p.seconds) + '</span><button type="button" class="btn btn-sm" data-action="ov-billable-again" data-key="' +
+          attr(p.pk) + '">' + esc(ovT("ovBillableAgain")) + "</button></div>";
+      });
+      html += "</div>";
+    }
 
     var foot = [];
-    if (missing.length && withValue.length) foot.push("Sem valor cobrado: " + missing.map(link).join(", "));
     if (values.length && (rate == null || !goal)) foot.push('<a href="#/opcoes">' + (rate == null ? "Definir o valor da sua hora" : "Definir o seu objetivo") + "</a>");
-    // O rodapé existe sempre (mesma altura); sem pendências, vira só o atalho para as Opções.
     if (!foot.length) foot.push('Valor da hora e objetivo ficam em <a href="#/opcoes">Custos</a>');
-    html += '<div class="hour-foot">' + foot.join(" · ") + "</div>";
-    return html + "</div>";
+    html += '<div class="hour-foot">' + foot.join(" · ") + "</div></div>";
+
+    // Aviso acionável logo abaixo do cartão: um por projeto sem valor
+    // cobrado com tempo no período. Adicionar valor abre o campo aqui
+    // mesmo (menor mudança que abrir o modal de projeto, que foca o nome
+    // e salva o projeto inteiro); grava no mesmo meta "charged" de sempre.
+    if (missing.length) {
+      html += '<div class="ov-alert" data-ov-alert><div class="ov-alert-head"><div class="ov-alert-title">' +
+        esc(ovT("ovAlertTitle", { time: M.fmtHM(secMissing) })) + '</div><div class="ov-alert-sub">' +
+        esc(ovT("ovAlertSub")) + "</div></div>";
+      missing.forEach(function (p) {
+        html += '<div class="ov-alert-row"><span class="ov-alert-name">' +
+          '<a href="#/projeto/' + attr(encodeURIComponent(p.pk)) + '">' + esc(projectName(d, p.pk)) + "</a>" +
+          ' <span class="muted">· ' + M.fmtHM(p.seconds) + "</span></span>";
+        if (S.ovAddValue === p.pk) {
+          html += '<span class="ov-alert-actions"><span class="money ov-value-money"><span>R$</span>' +
+            '<input id="ov-value-input" class="input" inputmode="decimal" data-ov-value-for="' + attr(p.pk) +
+            '" placeholder="' + attr(ovT("ovValuePlaceholder")) + '" aria-label="' + attr(ovT("ovValueAria")) + '"></span>' +
+            '<button type="button" class="btn btn-primary" data-action="ov-save-value" data-key="' + attr(p.pk) + '">' +
+            esc(ovT("ovSaveValue")) + "</button>" +
+            '<button type="button" class="btn" data-action="ov-cancel-value">' + esc(ovT("ovCancel")) + "</button></span>";
+        } else {
+          html += '<span class="ov-alert-actions">' +
+            '<button type="button" class="btn btn-primary" data-action="ov-add-value" data-key="' + attr(p.pk) + '">' +
+            esc(ovT("ovAddValue")) + "</button>" +
+            '<button type="button" class="btn" data-action="ov-not-billable" data-key="' + attr(p.pk) + '">' +
+            esc(ovT("ovNotBillable")) + "</button></span>";
+        }
+        html += "</div>";
+      });
+      html += "</div>";
+    }
+    return html;
   }
 
   // Ícone de cada card (o visual da plataforma mostra; o visual atual ignora).
@@ -2684,7 +2841,7 @@
       '<button type="button" class="btn btn-sm" data-rt-action="theme-light">Claro</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="theme-dark">Escuro</button>' +
       '<button type="button" class="btn btn-sm" data-rt-action="theme-auto">Automático</button></div>' +
-      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.18. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
+      '<div class="opt"><div class="opt-text"><div class="opt-title">Versão do app</div><div class="opt-sub" id="rt-update-status">Versão 0.3.2.19. Aperte para verificar se tem versão nova; se tiver, o app baixa, instala e reinicia sozinho.</div></div>' +
       '<button type="button" class="btn btn-sm btn-primary" data-rt-action="app-update">Atualizar</button></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Salvamento</div><div class="opt-sub">Estado da gravação dos seus registros neste Mac. Para desfazer a última alteração, use Cmd+Z.</div></div><span id="save-state" class="save-state ' + SAVE_MAP[saveState][1] + '">' + SAVE_MAP[saveState][0] + '</span></div>' +
       '<div class="opt"><div class="opt-text"><div class="opt-title">Armazenamento local</div><div class="opt-sub">Seus registros ficam salvos neste Mac, no banco local do app. Use o arquivo JSON para fazer backup.</div></div><span class="pill is-live">Só neste Mac</span></div>' +
@@ -2864,6 +3021,34 @@
       if (!rec) return toast("Não há tempo nesse intervalo.", true);
       return post([rec], "Etapa trocada");
     }
+    if (action === "ov-add-value") {
+      S.ovAddValue = el.getAttribute("data-key");
+      S.ovFocusPending = true;
+      return render(true);
+    }
+    if (action === "ov-cancel-value") {
+      S.ovAddValue = null;
+      return render(true);
+    }
+    if (action === "ov-save-value") {
+      var ovKey = el.getAttribute("data-key");
+      var ovInput = document.getElementById("ov-value-input");
+      var ovValue = parseMoney(ovInput ? ovInput.value : "");
+      if (!(ovValue > 0)) {
+        toast(ovT("ovToastBadValue"), true);
+        if (ovInput) ovInput.focus();
+        return;
+      }
+      S.ovAddValue = null;
+      return postMeta("project", ovKey, "charged", ovValue, ovT("ovToastValueSaved"));
+    }
+    if (action === "ov-not-billable") {
+      if (S.ovAddValue === el.getAttribute("data-key")) S.ovAddValue = null;
+      return postMeta("project", el.getAttribute("data-key"), "nonBillable", "1", ovT("ovToastNonBillable"));
+    }
+    if (action === "ov-billable-again") {
+      return postMeta("project", el.getAttribute("data-key"), "nonBillable", "", ovT("ovToastBillableAgain"));
+    }
     if (!sel) return;
     if (action === "ed-stage") {
       var rs = sel.parts ? M.editGroup(sel, { stage: el.getAttribute("data-stage") }) : M.editOne(sel, { stage: el.getAttribute("data-stage") });
@@ -3025,6 +3210,10 @@
 
   view.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && e.target.matches("input[data-meta]")) e.target.blur();
+    if (e.key === "Enter" && e.target.id === "ov-value-input") {
+      var ovSave = view.querySelector('[data-action="ov-save-value"]');
+      if (ovSave) ovSave.click();
+    }
   });
 
   /* --- desenho -------------------------------------------------------------------- */
@@ -3075,6 +3264,11 @@
     window.scrollTo(0, y);
     S.lastRender = Date.now();
     layoutTimeline();
+    if (S.ovFocusPending) {
+      S.ovFocusPending = false;
+      var ovInputEl = document.getElementById("ov-value-input");
+      if (ovInputEl) ovInputEl.focus();
+    }
     if (r.name === "project" && r.q.focus === "cobrado" && force) {
       var input = document.getElementById("charged-input");
       if (input) {

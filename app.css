@@ -585,12 +585,7 @@ h2 {
   letter-spacing: -0.045em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-}
-.hour-num.is-ok {
-  color: transparent !important;
-  background: linear-gradient(180deg, var(--brand-text-from) 0%, var(--primary) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
+  color: var(--primary);
 }
 .hour-num small {
   font-family: var(--font);
@@ -598,7 +593,6 @@ h2 {
   font-weight: 400;
   letter-spacing: 0;
   color: var(--muted-foreground);
-  -webkit-text-fill-color: var(--muted-foreground);
   margin-left: 3px;
 }
 .hour-sub {
@@ -623,13 +617,59 @@ h2 {
 }
 .ruler-body {
   position: relative;
-  padding: 26px 0;
+  padding: 10px 0 0;
 }
 .ruler-track {
   position: relative;
-  height: 12px;
+  height: 8px;
   border-radius: 999px;
-  background: var(--muted);
+  background: var(--accent);
+}
+.ruler-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--primary);
+  border-radius: 999px;
+}
+.ruler-tick {
+  position: absolute;
+  top: -5px;
+  width: 3px;
+  height: 18px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--foreground);
+}
+.ruler-tick.is-you {
+  background: var(--foreground);
+}
+.ruler-tick.is-rate {
+  background: var(--muted-foreground);
+}
+.ruler-tick.is-goal {
+  background: var(--chart-bar);
+}
+.ruler-labels {
+  position: relative;
+  margin-top: 8px;
+}
+.ruler-label {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.ruler-label.is-you {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.hour-explain {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
 }
 .ruler-track .zone {
   position: absolute;
@@ -747,6 +787,109 @@ h2 {
   border-top: 1px solid var(--border-soft);
   font-size: 12px;
   color: var(--subtle);
+}
+
+/* Decomposição do tempo do período (Visão geral nova) */
+.ov-decomp {
+  margin-top: 20px;
+  border-top: 1px solid var(--border-soft);
+  padding-top: 16px;
+}
+.ov-decomp h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.ov-decomp-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--accent);
+}
+.ov-decomp-bar .seg-with { background: var(--primary); }
+.ov-decomp-bar .seg-without { background: var(--warn); }
+.ov-decomp-bar .seg-rest { background: #3a3a40; }
+.ov-decomp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.ov-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.ov-dot.seg-with { background: var(--primary); }
+.ov-dot.seg-without { background: var(--warn); }
+.ov-dot.seg-rest { background: #3a3a40; }
+.ov-idle-note {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--subtle);
+}
+.ov-nonbill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+/* Aviso acionável: projeto com tempo no período e sem valor cobrado */
+.ov-alert {
+  background: var(--warn-soft);
+  border: 1px solid rgba(245, 185, 74, 0.35);
+  border-radius: var(--r-card);
+  padding: 18px 22px;
+  margin-bottom: 16px;
+}
+.ov-alert-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+.ov-alert-sub {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  margin-top: 3px;
+}
+.ov-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(245, 185, 74, 0.22);
+}
+.ov-alert-name {
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.ov-alert-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ov-value-money {
+  display: inline-block;
+  width: 170px;
+}
+.ov-value-money .input {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 /* --- gráficos ----------------------------------------------------------------- */
